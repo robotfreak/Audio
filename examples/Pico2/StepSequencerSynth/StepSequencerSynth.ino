@@ -4,13 +4,17 @@
 // The pack is wired to: DATA = GP9, BCLK = GP10, LRCLK/WS = GP11, MUTE = GP22
 //
 // It plays by itself: drums, a bass with a filter sweep, chords and an
-// arpeggio with echo. Chords and arpeggio share 6 voices, each with 2 oscillators,
+// arpeggio with echo. Chords and arpeggio share 8 voices, each with 2 oscillators,
 // a filter and an envelope. No buttons or knobs are needed. The Serial Monitor
 // (115200) controls it, type h for the list of commands.
 //
 // A MIDI keyboard can play along on the same voices. Connect its MIDI output
 // through an optocoupler to GP1. Notes, velocity, pitch bend, modulation (opens
 // the filter) and the sustain pedal work, on all MIDI channels.
+//
+// The sequencer follows the MIDI clock of the keyboard, and its start and stop.
+// Without a clock it uses its own tempo. Type c in the Serial Monitor to ignore
+// the clock.
 //
 // To make your own song, edit the tables below "Song". For more voices raise
 // NUM_VOICES. The Serial Monitor shows the CPU load and reports dropouts.
@@ -53,7 +57,7 @@ const int8_t arpSteps[STEPS] = {
 
 // ---------------------------------------------------------------- Sound
 
-const int NUM_VOICES = 6; // up to 16, see groupMixer
+const int NUM_VOICES = 8; // up to 16, see groupMixer
 
 struct Voice {
   AudioSynthWaveform osc1, osc2;
@@ -157,10 +161,13 @@ uint32_t stepMicros() {
   return 15000000UL / bpm; // 4 steps in a beat
 }
 
-// The echo follows the tempo: 3 steps on the left, 2 steps on the right
+// The echo follows the tempo: 3 steps on the left, 2 steps on the right. At slow
+// tempos it is twice as fast, because AudioMemory() limits its length.
 void updateDelayTime() {
-  delay1.delay(0, stepMicros() * 3 / 1000.0f);
-  delay1.delay(1, stepMicros() * 2 / 1000.0f);
+  float step = stepMicros() / 1000.0f;
+  while (step * 3 > 645) step /= 2;
+  delay1.delay(0, step * 3);
+  delay1.delay(1, step * 2);
 }
 
 // Lower means this voice is taken first
@@ -275,10 +282,75 @@ void playStep() {
   stepCount++;
 }
 
-void runSequencer() {
-  if (!playing) return;
+void startSequencer(bool fromTheTop) {
+  releaseFinishedNotes(true);
+  if (fromTheTop) stepCount = 0;
+  nextStepAt = micros();
+  playing = true;
+}
+
+void stopSequencer() {
+  releaseFinishedNotes(true);
+  playing = false;
+}
+
+// ---------------------------------------------------------------- MIDI clock
+
+const int CLOCKS_PER_STEP = 6;
+const uint32_t CLOCK_TIMEOUT = 300000; // microseconds without a clock
+
+bool followClock = true;   // the setting
+bool clockActive = false;  // a clock is coming in and we follow it
+uint32_t lastClockAt = 0;
+uint32_t lastStartAt = 0;
+uint8_t clockCount = 0;    // position in the step, 0 = play the step
+uint8_t beatCount = 0;     // clocks since beatStartedAt
+uint32_t beatStartedAt = 0;
+
+void clockTick() {
   uint32_t now = micros();
-  if ((int32_t)(now - nextStepAt) < 0) return;
+  if (!clockActive) {
+    clockActive = true;
+    clockCount = 1; // joined without a start: the next step comes in 5 clocks
+    beatCount = 0;
+  }
+  lastClockAt = now;
+
+  // Measure whole beats. The tempo is only needed for the echo and for going on
+  // when the clock stops. Small changes are ignored, they would be audible.
+  if (beatCount == 0) beatStartedAt = now;
+  if (++beatCount > 24) {
+    float measured = 60e6f / (now - beatStartedAt);
+    if (fabsf(measured - bpm) > 0.9f && measured > 20 && measured < 400) {
+      bpm = lroundf(measured);
+      updateDelayTime();
+    }
+    beatCount = 1;
+    beatStartedAt = now;
+  }
+
+  if (clockCount == 0 && playing) playStep();
+  clockCount = (clockCount + 1) % CLOCKS_PER_STEP;
+}
+
+void clockStart(bool fromTheTop) {
+  // some keyboards send two kinds of start messages at once
+  if (playing && clockActive && micros() - lastStartAt < 100000) return;
+  lastStartAt = lastClockAt = micros();
+  clockActive = true;
+  if (fromTheTop) clockCount = 0; // the next clock is the first step
+  beatCount = 0;
+  startSequencer(fromTheTop);
+}
+
+void runSequencer() {
+  uint32_t now = micros();
+  if (clockActive) {
+    if (followClock && now - lastClockAt < CLOCK_TIMEOUT) return; // see clockTick()
+    clockActive = false; // go on with our own tempo
+    nextStepAt = now;
+  }
+  if (!playing || (int32_t)(now - nextStepAt) < 0) return;
   nextStepAt += stepMicros(); // not now + ..., so the tempo does not drift
   if ((int32_t)(now - nextStepAt) >= 0) nextStepAt = now + stepMicros();
   playStep();
@@ -335,6 +407,13 @@ void allLiveNotesOff() {
 }
 
 void handleMidi(const MidiMessage &m) {
+  if (m.type >= MIDI_CLOCK) {
+    if (!followClock) return;
+    if (m.type == MIDI_CLOCK) clockTick();
+    else if (m.type == MIDI_STOP) stopSequencer();
+    else clockStart(m.type == MIDI_START);
+    return;
+  }
   midiMessages++;
   switch (m.type) {
     case 0x90:
@@ -381,8 +460,9 @@ void runFilterSweep() {
 // ---------------------------------------------------------------- Serial Monitor
 
 void printStatus() {
-  Serial.printf("%s, %s, %d BPM, cutoff %d Hz, CPU %.1f %% (max %.1f %%), audio memory max %d, MIDI messages %lu%s\n",
-    i2sOk ? "I2S ok" : "I2S FAILED", playing ? "playing" : "stopped", bpm, (int)cutoff,
+  Serial.printf("%s, %s, %d BPM (%s), cutoff %d Hz, CPU %.1f %% (max %.1f %%), audio memory max %d, MIDI messages %lu%s\n",
+    i2sOk ? "I2S ok" : "I2S FAILED", playing ? "playing" : "stopped", bpm,
+    clockActive ? "MIDI clock" : "internal", (int)cutoff,
     AudioProcessorUsage(), AudioProcessorUsageMax(), AudioMemoryUsageMax(),
     (unsigned long)midiMessages, droppedAudio ? ", AUDIO DROPOUTS" : "");
   droppedAudio = false;
@@ -391,6 +471,7 @@ void printStatus() {
 void printHelp() {
   Serial.println("p = play/stop   + - = tempo   < > = filter   s = status");
   Serial.println("1 = drums   2 = bass   3 = chords   4 = arpeggio (on/off)");
+  Serial.println("c = follow the MIDI clock (on/off)");
 }
 
 void runCommands() {
@@ -398,16 +479,21 @@ void runCommands() {
   char c = Serial.read();
   switch (c) {
     case 'p':
-      playing = !playing;
-      if (playing) {
-        stepCount = 0;
-        nextStepAt = micros();
-      } else {
-        releaseFinishedNotes(true);
-      }
+      if (playing) stopSequencer();
+      else startSequencer(true);
       break;
-    case '+': bpm = min(bpm + 5, 200); updateDelayTime(); break;
-    case '-': bpm = max(bpm - 5, 70); updateDelayTime(); break;
+    case 'c':
+      followClock = !followClock;
+      Serial.printf("follow the MIDI clock: %s\n", followClock ? "on" : "off");
+      return;
+    case '+': case '-':
+      if (clockActive) {
+        Serial.println("the tempo comes from the MIDI clock, type c to ignore it");
+        return;
+      }
+      bpm = constrain(bpm + (c == '+' ? 5 : -5), 50, 200);
+      updateDelayTime();
+      break;
     case '>': cutoff = min(cutoff * 1.25f, 6000.0f); break;
     case '<': cutoff = max(cutoff / 1.25f, 200.0f); break;
     case '1': case '2': case '3': case '4': {
