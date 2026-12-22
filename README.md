@@ -18,7 +18,8 @@ exists, so use PaulStoffregen/Audio on a Teensy.
   `AudioOutputI2S`.
 * Not supported yet: audio input, recording, SD and serial flash playback, codec
   control (SGTL5000 and others), and all other outputs.
-* Start with `examples/Pico2/DesignToolSynth`. The other folders in `examples/` are
+* Start with `examples/Pico2/DesignToolSynth`, or `examples/Pico2/PimoroniAudioPack` for
+  the Pimoroni Pico Audio Pack, which uses other pins. The other folders in `examples/` are
   the original Teensy examples.
 
 Teensy Audio Library
