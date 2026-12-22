@@ -12,6 +12,8 @@
 #include "analyze_peak.h"
 #include "analyze_rms.h"
 
+#include "control_sgtl5000.h"
+
 #include "effect_bitcrusher.h"
 #include "effect_chorus.h"
 #include "effect_multiply.h"
