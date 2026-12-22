@@ -1,13 +1,16 @@
 // Fault finder for the Teensy Audio Adaptor Board (SGTL5000) on a Pico 2 or 2 W.
 // Wiring as in the TeensyAudioBoard example.
 //
-// Repeats two phases:
+// Repeats three phases:
 //   LED on, 4 s:        noise from the open microphone input. It is made on the board,
 //                       so it does not need the data wire (DIN).
 //   LED blinking, 4 s:  440 Hz tone from the Pico, needs BCLK, LRCLK and DIN.
+//   LED off, 4 s:       silence from the Pico. A tone here does not come from the sketch.
+// If the LED flickers very fast, the audio updates have stopped or the board does
+// not answer on I2C. The Serial Monitor tells which.
 //
 // The Serial Monitor shows the pin and chip checks once per round.
-// The volume is high. Do not put headphones on before you know how loud it is.
+// Do not put headphones on before you know how loud it is.
 
 #include <Audio.h>
 #include <Wire.h>
@@ -23,6 +26,15 @@ AudioOutputI2S i2s1;
 AudioConnection patchCord1(sine1, 0, i2s1, 0);
 AudioConnection patchCord2(sine1, 0, i2s1, 1);
 CheckedSGTL5000 codec;
+
+// Counts audio updates, to see that they keep running and did not only start once.
+class UpdateCounter : public AudioStream {
+public:
+  UpdateCounter() : AudioStream(0, NULL) { active = true; }
+  void update() { count = count + 1; }
+  volatile uint32_t count = 0;
+};
+UpdateCounter counter;
 
 const unsigned int SSS_CTRL = 0x000A;
 
@@ -45,6 +57,14 @@ void checkReg(const char *name, unsigned int reg, unsigned int expected) {
   Serial.printf("  %-14s %04X %s\n", name, value, value == expected ? "ok" : "WRONG");
 }
 
+void flicker(const char *message) {
+  Serial.println(message);
+  for (int i = 0; i < 20; i++) {
+    digitalWrite(LED_BUILTIN, i & 1);
+    delay(50);
+  }
+}
+
 void report() {
   Serial.println("\n--- Teensy Audio Board check ---");
   checkPin("MCLK", 15);
@@ -61,6 +81,10 @@ void report() {
   Serial.printf("  ANA_CTRL %04X, HP volume %04X\n", codec.get(0x0024), codec.get(0x0022));
   unsigned int status = codec.get(0x0036);
   Serial.printf("  headphone short circuit: %s\n", (status & 0x0300) ? "YES, use line out" : "no");
+  uint32_t before = counter.count;
+  delay(100);
+  Serial.printf("  audio updates in 100 ms: %lu (expected 34)\n", (unsigned long)(counter.count - before));
+  Serial.printf("  I2S underflow: %s\n", i2s1.i2s.getOverUnderflow() ? "yes" : "no");
   Serial.printf("  audio CPU max %.2f %%\n", AudioProcessorUsageMax());
 }
 
@@ -72,13 +96,9 @@ void setup() {
 
   AudioMemory(10);
   while (!codec.enable()) {
-    Serial.println("SGTL5000 does not answer, check SDA, SCL, MCLK, 3.3V and GND");
-    for (int i = 0; i < 10; i++) {
-      digitalWrite(LED_BUILTIN, i & 1);
-      delay(50);
-    }
+    flicker("SGTL5000 does not answer, check SDA, SCL, MCLK, 3.3V and GND");
   }
-  codec.volume(0.8);
+  codec.volume(0.6);
   codec.inputSelect(AUDIO_INPUT_MIC);
   codec.micGain(63);
   sine1.frequency(440);
@@ -99,4 +119,11 @@ void loop() {
     delay(250);
     if (i == 4) report();
   }
+
+  // Phase 3: digital silence from the Pico
+  sine1.amplitude(0);
+  digitalWrite(LED_BUILTIN, LOW);
+  uint32_t before = counter.count;
+  delay(4000);
+  if (counter.count - before < 1000) flicker("Audio updates have stopped");
 }
