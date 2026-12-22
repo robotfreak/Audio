@@ -43,14 +43,16 @@ unsigned int step = 0;
 bool i2sOk = false;
 
 void setup() {
+  pinMode(LED_BUILTIN, OUTPUT);
+  digitalWrite(LED_BUILTIN, HIGH); // shows that the program started
   Serial.begin(115200);
+  delay(1000);
 
   // begin() before AudioMemory(), so the default pins are never used
   i2sOk = i2s1.begin(PIN_BCLK, PIN_WS, PIN_DATA);
   AudioMemory(20);
   pinMode(PIN_MUTE, OUTPUT);
   digitalWrite(PIN_MUTE, HIGH);
-  pinMode(LED_BUILTIN, OUTPUT);
 
   waveform1.begin(0.4, notes[0], WAVEFORM_BANDLIMIT_SAWTOOTH);
   waveform2.begin(0.4, notes[0], WAVEFORM_BANDLIMIT_SAWTOOTH);

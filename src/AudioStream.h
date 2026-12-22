@@ -107,7 +107,9 @@ class AudioConnection;
 class AudioDebug;  // for testing only, never for public release
 #endif // defined(AUDIO_DEBUG_CLASS)
 
-typedef struct audio_block_struct {
+// Many objects read data[] as uint32_t pairs. The compiler turns that into LDRD
+// and STRD, which fault unless the address is a multiple of 4.
+typedef struct __attribute__((aligned(4))) audio_block_struct {
 	uint8_t  ref_count;
 	uint8_t  reserved1;
 	uint16_t memory_pool_index;
