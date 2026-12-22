@@ -1,0 +1,745 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pico Sequencer</title>
+<!--
+  Step sequencer for the sketch WebMidiSequencer. Open this file in Chrome, no
+  web server is needed. It sends the notes over Web MIDI, the Pico makes the sound.
+-->
+<style>
+:root {
+  --bg: #d8dad3; --panel: #e9eae5; --well: #cbcec5; --cell: #f6f6f2; --cell-beat: #e6e8e0;
+  --ink: #23261f; --soft: #5b6054; --line: #b2b6aa; --accent: #23261f; --accent-ink: #f6f6f2;
+  --drums: #b3541e; --bass: #2f5f9e; --chords: #2c7a57; --melody: #96407c; --bad: #a3271c; --good: #2c7a57;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1c1f1a; --panel: #282b25; --well: #171915; --cell: #383c34; --cell-beat: #444940;
+    --ink: #e7e9e1; --soft: #a4a99b; --line: #4a4f45; --accent: #e7e9e1; --accent-ink: #1c1f1a;
+    --drums: #e2854c; --bass: #7ca9e6; --chords: #66bd93; --melody: #d585bc; --bad: #f0897c; --good: #66bd93;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.4 system-ui, sans-serif; }
+main { max-width: 1120px; margin: 0 auto; padding: 16px; display: grid; gap: 14px; }
+button, input { font: inherit; color: inherit; }
+button { min-height: 36px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 5px;
+  background: var(--cell); cursor: pointer; }
+button:hover { border-color: var(--ink); }
+button:disabled { opacity: .45; cursor: default; border-color: var(--line); }
+button[aria-pressed=true], button[aria-selected=true] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+:focus-visible { outline: 3px solid var(--bass); outline-offset: 2px; }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; min-width: 0; }
+h1 { font-size: 19px; margin: 0; }
+h2 { font-size: 15px; margin: 0; }
+.bar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.space { flex: 1; }
+#state { display: flex; align-items: center; gap: 8px; }
+#state::before { content: ""; width: 11px; height: 11px; border-radius: 50%; background: var(--soft); flex: none; }
+#state.good::before { background: var(--good); }
+#state.bad::before { background: var(--bad); }
+#play { min-width: 104px; min-height: 44px; font-weight: 600; }
+label.field { display: flex; align-items: center; gap: 8px; }
+input[type=number] { width: 72px; min-height: 36px; padding: 4px 8px; background: var(--cell); border: 1px solid var(--line); border-radius: 5px; }
+input[type=range] { width: 130px; accent-color: var(--track, var(--accent)); }
+output { min-width: 3.4em; font-variant-numeric: tabular-nums; color: var(--soft); }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; min-height: 36px; align-items: center; }
+.chips button { min-width: 36px; padding: 4px 8px; }
+.chips button.now { outline: 3px solid var(--drums); outline-offset: -1px; }
+.scroll { overflow-x: auto; }
+.grid { min-width: 760px; padding-bottom: 3px; }
+.row { display: grid; grid-template-columns: 124px repeat(16, 1fr); gap: 4px; margin-top: 4px; align-items: center; }
+.row .name { padding-right: 8px; }
+.step { min-height: 38px; padding: 0; background: var(--cell); }
+.step.beat { background: var(--cell-beat); }
+.step[data-v="1"] { background: color-mix(in srgb, var(--drums) 62%, var(--cell)); }
+.step[data-v="2"] { background: var(--drums); box-shadow: inset 0 0 0 3px var(--cell); }
+.step.now { border-color: var(--ink); box-shadow: 0 0 0 2px var(--ink); }
+#rollWrap { display: grid; grid-template-columns: 124px 1fr; height: 380px; overflow-y: auto; margin-top: 10px;
+  border: 1px solid var(--line); border-radius: 5px; background: var(--well); }
+#keys { display: grid; }
+#keys button { height: 18px; min-height: 0; padding: 0 6px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0;
+  font-size: 12px; line-height: 17px; text-align: right; background: #f6f6f2; color: #23261f; }
+#keys button.black { background: #3a3d36; color: #e7e9e1; }
+#roll { position: relative; touch-action: pan-y; cursor: crosshair; }
+#roll .line { position: absolute; left: 0; right: 0; height: 18px; border-bottom: 1px solid var(--line); background: var(--cell); }
+#roll .line.black { background: var(--cell-beat); }
+#roll .line.c { border-bottom: 2px solid var(--soft); }
+#roll .column { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line); pointer-events: none; }
+#roll .column.beat { background: var(--soft); }
+.note { position: absolute; height: 17px; background: var(--track); border-radius: 3px; border: 1px solid var(--cell); cursor: grab; }
+.note::after { content: ""; position: absolute; right: 0; top: 0; bottom: 0; width: 9px; border-right: 4px solid var(--cell); opacity: .7; cursor: ew-resize; }
+#cursor { position: absolute; height: 18px; border: 2px solid var(--ink); pointer-events: none; display: none; }
+#roll:focus-visible { outline: none; }
+#roll:focus-visible #cursor { display: block; }
+#head { position: absolute; top: 0; bottom: 0; background: var(--ink); opacity: .14; pointer-events: none; display: none; }
+#sliders { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 6px 18px; margin-top: 10px; }
+#sliders label { display: grid; grid-template-columns: 88px 1fr 64px; gap: 8px; align-items: center; }
+#sliders input { width: 100%; }
+.hint { color: var(--soft); margin: 8px 0 0; }
+[data-track=bass] { --track: var(--bass); } [data-track=chords] { --track: var(--chords); }
+[data-track=melody] { --track: var(--melody); } [data-track=drums] { --track: var(--drums); }
+#tabs button::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 2px; background: var(--track); margin-right: 7px; }
+</style>
+</head>
+<body>
+<main>
+  <section class="bar" aria-label="Verbindung">
+    <h1>Pico Sequencer</h1>
+    <span class="space"></span>
+    <span id="state" role="status">Nicht verbunden</span>
+    <button id="connect">Mit Pico verbinden</button>
+  </section>
+
+  <section class="bar" aria-label="Wiedergabe">
+    <button id="play">Start</button>
+    <label class="field">Tempo <input id="bpm" type="number" min="50" max="200" step="1"> BPM</label>
+    <label class="field">Swing <input id="swing" type="range" min="0" max="60"><output id="swingOut"></output></label>
+    <label class="field">Echo <input id="echo" type="range" min="0" max="100"><output id="echoOut"></output></label>
+    <label class="field">Hall <input id="reverb" type="range" min="0" max="100"><output id="reverbOut"></output></label>
+  </section>
+
+  <section>
+    <div class="bar">
+      <h2>Pattern</h2>
+      <div class="chips" id="patterns"></div>
+      <button id="copy">Kopieren</button>
+      <button id="paste" disabled>Einfügen</button>
+      <button id="clear">Leeren</button>
+      <button id="undo" disabled>Rückgängig</button>
+      <span class="space"></span>
+      <button id="save">Song speichern</button>
+      <button id="open">Song öffnen</button>
+      <input id="file" type="file" accept=".json,application/json" hidden>
+    </div>
+    <div class="bar" style="margin-top:10px">
+      <button id="songMode" aria-pressed="false">Song abspielen</button>
+      <div class="chips" id="order" aria-label="Reihenfolge der Pattern"></div>
+      <div class="chips" id="append"></div>
+    </div>
+    <p class="hint" id="songHint"></p>
+  </section>
+
+  <section data-track="drums">
+    <div class="bar"><h2>Schlagzeug</h2><button id="muteDrums"></button>
+      <label class="field">Lautstärke <input id="drumVolume" type="range" min="0" max="127"><output id="drumVolumeOut"></output></label></div>
+    <div class="scroll"><div class="grid" id="drums"></div></div>
+    <p class="hint">Klick: Schlag, zweiter Klick: betont, dritter Klick: aus.</p>
+  </section>
+
+  <section id="melodic">
+    <div class="bar"><div class="bar" id="tabs" role="tablist"></div><button id="mutePart"></button></div>
+    <div class="scroll"><div class="grid">
+      <div id="rollWrap"><div id="keys"></div><div id="roll" tabindex="0" role="application"
+        aria-label="Notenraster. Pfeiltasten bewegen die Markierung, Eingabe setzt oder löscht eine Note, Umschalt mit rechts oder links ändert die Länge."></div></div>
+    </div></div>
+    <p class="hint">Klick setzt oder löscht eine Note. Am rechten Rand ziehen ändert die Länge, in der Mitte ziehen verschiebt sie.</p>
+    <div id="sliders"></div>
+  </section>
+</main>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const STEPS = 16, CLOCKS_PER_STEP = 6;
+const PROTOCOL_VERSION = 1;        // must match the sketch
+const REPORT_CHANNEL = 0xBF;       // the Pico reports on channel 16
+
+const DRUMS = [
+  {id: 'kick', name: 'Bassdrum', note: 36}, {id: 'snare', name: 'Snare', note: 38},
+  {id: 'hat', name: 'Hi-Hat', note: 42}, {id: 'open', name: 'Hi-Hat offen', note: 46},
+];
+const PARTS = { // channel counts from 0
+  chords: {name: 'Akkorde', channel: 0, low: 48, high: 79},
+  bass: {name: 'Bass', channel: 1, low: 24, high: 55, mono: true},
+  melody: {name: 'Melodie', channel: 2, low: 55, high: 91},
+};
+const DRUM_CHANNEL = 9;
+const SLIDERS = [ // MIDI controllers of the sketch
+  ['volume', 'Lautstärke', 7], ['cutoff', 'Filter', 74], ['resonance', 'Resonanz', 71],
+  ['attack', 'Attack', 73], ['decay', 'Decay', 75], ['sustain', 'Sustain', 79], ['release', 'Release', 72],
+];
+const LETTERS = 'ABCD';
+
+// ------------------------------------------------------------------ Song
+
+function emptyPattern() {
+  return {drums: Object.fromEntries(DRUMS.map(d => [d.id, Array(STEPS).fill(0)])), chords: [], bass: [], melody: []};
+}
+
+function defaultSong() {
+  const chords = [[57, 60, 64, 67], [53, 57, 60, 64], [55, 60, 64, 67], [55, 59, 62, 67]];
+  const roots = [33, 29, 36, 31];
+  const bass = [0, null, 0, null, 12, null, 0, null, 0, null, 7, null, 12, null, 10, 7];
+  const arp = [0, 2, 4, null, 3, 5, null, 2, 4, 6, null, 5, 3, null, 2, 1];
+  const hits = s => [...s].map(c => ({x: 1, X: 2}[c] || 0));
+  const patterns = chords.map((chord, i) => ({
+    drums: {kick: hits('X...x...X...x.x.'), snare: hits('....X.......X...'), hat: hits('..x...x...x...x.'), open: hits('...............x')},
+    chords: chord.map(note => ({step: 0, note, length: 15})),
+    bass: bass.flatMap((n, step) => n === null ? [] : [{step, note: roots[i] + n, length: 1}]),
+    melody: arp.flatMap((n, step) => n === null ? [] : [{step, note: chord[n % 4] + 12 + 12 * (n >> 2), length: 1}]),
+  }));
+  return {
+    bpm: 110, swing: 0, echo: 40, reverb: 50, order: [0, 1, 2, 3], songMode: true, patterns,
+    muted: {drums: false, chords: false, bass: false, melody: false},
+    sound: {
+      drums: {volume: 102},
+      chords: {volume: 96, cutoff: 78, resonance: 21, attack: 68, decay: 82, sustain: 76, release: 72},
+      bass: {volume: 102, cutoff: 53, resonance: 38, attack: 18, decay: 55, sustain: 89, release: 40},
+      melody: {volume: 102, cutoff: 80, resonance: 21, attack: 18, decay: 60, sustain: 51, release: 60},
+    },
+  };
+}
+
+// Takes only valid values from a saved song, so a damaged file cannot break the page
+function checkedSong(raw) {
+  const song = defaultSong();
+  if (!raw || !Array.isArray(raw.patterns)) throw new Error('not a song');
+  const number = (v, low, high, other) => Number.isFinite(v) ? Math.min(high, Math.max(low, Math.round(v))) : other;
+  song.bpm = number(raw.bpm, 50, 200, song.bpm);
+  song.swing = number(raw.swing, 0, 60, 0);
+  song.echo = number(raw.echo, 0, 100, 40);
+  song.reverb = number(raw.reverb, 0, 100, 50);
+  song.songMode = !!raw.songMode;
+  if (Array.isArray(raw.order)) song.order = raw.order.filter(i => Number.isInteger(i) && i >= 0 && i < LETTERS.length).slice(0, 32);
+  if (!song.order.length) song.order = [0];
+  for (const part in song.sound) {
+    song.muted[part] = !!raw.muted?.[part];
+    for (const key in song.sound[part]) song.sound[part][key] = number(raw.sound?.[part]?.[key], 0, 127, song.sound[part][key]);
+  }
+  song.patterns = song.patterns.map((_, i) => {
+    const from = raw.patterns[i], pattern = emptyPattern();
+    for (const d of DRUMS) pattern.drums[d.id] = pattern.drums[d.id].map((_, s) => number(from?.drums?.[d.id]?.[s], 0, 2, 0));
+    for (const part in PARTS) {
+      const notes = Array.isArray(from?.[part]) ? from[part] : [];
+      pattern[part] = notes.filter(n => n && Number.isInteger(n.step) && n.step >= 0 && n.step < STEPS && Number.isInteger(n.note)
+          && n.note >= PARTS[part].low && n.note <= PARTS[part].high)
+        .map(n => ({step: n.step, note: n.note, length: number(n.length, 1, STEPS - n.step, 1)}));
+    }
+    return pattern;
+  });
+  return song;
+}
+
+const STORE = 'pico-sequencer-song';
+let song = defaultSong();
+try {
+  const saved = localStorage.getItem(STORE);
+  if (saved) song = checkedSong(JSON.parse(saved));
+} catch (e) { console.warn('saved song ignored', e); }
+
+let shown = 0;          // pattern on the screen
+let part = 'melody';    // part in the piano roll
+let clipboard = null;
+const undoStack = [];
+
+function store() {
+  try { localStorage.setItem(STORE, JSON.stringify(song)); } catch (e) { console.warn('song not stored', e); }
+}
+// Call before a change of notes or patterns
+function remember() {
+  undoStack.push(JSON.stringify({patterns: song.patterns, order: song.order}));
+  if (undoStack.length > 100) undoStack.shift();
+  $('undo').disabled = false;
+}
+
+// ------------------------------------------------------------------ MIDI
+
+let midi = null, output = null, lastReport = 0, connectedAt = 0, report = {};
+
+function send(bytes, time) {
+  if (!output || output.state !== 'connected') return;
+  try { output.send(bytes, time); } catch (e) { console.warn('MIDI send failed', e); }
+}
+
+const isPico = port => /pico/i.test(port.name || '') || /pico|raspberry/i.test(port.manufacturer || '');
+
+function sendSounds() {
+  for (const p in song.sound) sendSound(p);
+  send([0xB0, 94, Math.round(song.echo * 1.27)]);
+  send([0xB0, 91, Math.round(song.reverb * 1.27)]);
+}
+function sendSound(p, only) {
+  const channel = p === 'drums' ? DRUM_CHANNEL : PARTS[p].channel;
+  for (const [key, , controller] of SLIDERS) {
+    if (key in song.sound[p] && (!only || only === key)) send([0xB0 | channel, controller, song.sound[p][key]]);
+  }
+}
+
+function findPico() {
+  const found = [...midi.outputs.values()].find(p => p.state === 'connected' && isPico(p)) || null;
+  for (const input of midi.inputs.values()) input.onmidimessage = isPico(input) ? onReport : null;
+  if (found !== output) {
+    output = found;
+    report = {};
+    lastReport = 0;
+    connectedAt = performance.now();
+    if (output) output.open().then(sendSounds, () => showState());
+  }
+  showState();
+}
+
+function onReport(event) {
+  const [status, controller, value] = event.data;
+  if (status !== REPORT_CHANNEL) return;
+  report[controller] = value;
+  lastReport = performance.now();
+  showState();
+}
+
+function showState() {
+  const state = $('state');
+  let text = 'Nicht verbunden', kind = '';
+  if (midi && !output) { text = 'Kein Pico gefunden. Ist er per USB angeschlossen?'; kind = 'bad'; }
+  if (output) {
+    const now = performance.now();
+    if (lastReport && now - lastReport < 3000) {
+      if (22 in report && report[22] !== PROTOCOL_VERSION) { text = 'Seite und Programm auf dem Pico passen nicht zusammen'; kind = 'bad'; }
+      else {
+        text = `Pico spielt, CPU ${report[20] ?? '?'} %` + (report[21] ? `, Aussetzer: ${report[21]}` : '');
+        kind = report[21] ? 'bad' : 'good';
+      }
+    } else if (now - Math.max(connectedAt, lastReport) > 3000) {
+      text = 'Pico gefunden, aber er antwortet nicht. Läuft WebMidiSequencer darauf?'; kind = 'bad';
+    } else text = 'Verbinde …';
+  }
+  if (state.textContent !== text) state.textContent = text;
+  state.className = kind;
+  $('connect').hidden = !!output;
+}
+
+async function connect() {
+  if (!navigator.requestMIDIAccess) {
+    $('state').textContent = 'Dieser Browser kann kein Web MIDI. Bitte Chrome verwenden.';
+    $('state').className = 'bad';
+    return;
+  }
+  try {
+    if (!midi) {
+      midi = await navigator.requestMIDIAccess();
+      midi.onstatechange = findPico;
+      setInterval(showState, 1000);
+    }
+    findPico();
+  } catch (e) {
+    $('state').textContent = 'Chrome darf MIDI nicht benutzen. Erlaube es über das Symbol links in der Adresszeile.';
+    $('state').className = 'bad';
+  }
+}
+
+// ------------------------------------------------------------------ Player
+//
+// Notes go to Chrome a little ahead, with the exact time. So the tempo stays
+// steady even when the page is busy. The timer runs in a worker, because Chrome
+// slows down the timers of a page in the background.
+
+const LOOKAHEAD = 120; // milliseconds
+const RELEASE_BEFORE = 8; // a note ends this long before the next step
+let player = null;
+let played = []; // {time, pattern, order, step} for the display
+
+const timer = new Worker(URL.createObjectURL(new Blob([
+  'let id; onmessage = e => { clearInterval(id); if (e.data) id = setInterval(() => postMessage(0), 25); };'])));
+timer.onmessage = () => player && schedule();
+
+function start() {
+  const now = performance.now() + 60;
+  player = {step: 0, order: 0, pattern: song.songMode ? song.order[0] : shown, time: now, sounding: [], lastTime: now};
+  sendSounds();
+  send([0xFA], now - 2);
+  timer.postMessage(1);
+  schedule();
+  showPlay();
+}
+
+function stop() {
+  if (!player) return;
+  timer.postMessage(0);
+  const at = player.lastTime + 1; // after the notes that Chrome already has
+  player = null;
+  played = [];
+  send([0xFC], at);
+  silence(at);
+  showPlay();
+  showHead();
+}
+
+function silence(at) {
+  for (const p in PARTS) send([0xB0 | PARTS[p].channel, 123, 0], at);
+}
+
+const stepLength = () => 15000 / song.bpm;
+
+function schedule() {
+  const now = performance.now();
+  // after a long pause, for example when the computer slept, go on from here
+  if (player.time < now - 500) player.time = now + 20;
+  while (player.time < now + LOOKAHEAD) {
+    playStep();
+    player.time += stepLength();
+    if (++player.step === STEPS) nextPattern();
+  }
+}
+
+function nextPattern() {
+  player.step = 0;
+  if (song.songMode) {
+    player.order = (player.order + 1) % song.order.length;
+    player.pattern = song.order[player.order];
+  } else player.pattern = shown;
+}
+
+function playStep() {
+  const {step, time} = player;
+  const pattern = song.patterns[player.pattern];
+  for (let i = 0; i < CLOCKS_PER_STEP; i++) send([0xF8], time + i * stepLength() / CLOCKS_PER_STEP);
+  const at = time + (step % 2 ? song.swing / 100 * stepLength() : 0);
+  const events = [];
+
+  player.sounding = player.sounding.filter(n => {
+    if (--n.left > 0) return true;
+    events.push([at - RELEASE_BEFORE, [0x80 | n.channel, n.note, 0]]);
+    return false;
+  });
+  if (!song.muted.drums) {
+    for (const d of DRUMS) {
+      const v = pattern.drums[d.id][step];
+      if (v) events.push([at, [0x90 | DRUM_CHANNEL, d.note, v === 2 ? 118 : 82]]);
+    }
+  }
+  for (const p in PARTS) {
+    if (song.muted[p]) continue;
+    for (const n of pattern[p]) {
+      if (n.step !== step) continue;
+      const channel = PARTS[p].channel;
+      events.push([at, [0x90 | channel, n.note, 95]]);
+      player.sounding.push({channel, note: n.note, left: n.length});
+    }
+  }
+  for (const [t, bytes] of events) send(bytes, t);
+  player.lastTime = time + stepLength();
+  played.push({time: at, pattern: player.pattern, order: player.order, step});
+}
+
+// Plays a single note while editing
+function audition(p, note) {
+  if (player) return;
+  const channel = p === 'drums' ? DRUM_CHANNEL : PARTS[p].channel;
+  send([0x90 | channel, note, 95]);
+  if (p !== 'drums') send([0x80 | channel, note, 0], performance.now() + 250);
+}
+
+// ------------------------------------------------------------------ Display
+
+let position = null; // the entry of `played` that sounds now
+
+function showHead() {
+  const now = performance.now();
+  while (played.length && played[0].time <= now) position = played.shift();
+  if (!player) position = null;
+  const step = position && position.pattern === shown ? position.step : -1;
+  for (const row of drumButtons) row.forEach((b, s) => b.classList.toggle('now', s === step));
+  $('head').style.display = step < 0 ? 'none' : 'block';
+  $('head').style.left = step * 100 / STEPS + '%';
+  [...$('order').children].forEach((b, i) => b.classList.toggle('now', !!position && song.songMode && i === position.order));
+  if (player) requestAnimationFrame(showHead);
+}
+
+function showPlay() {
+  $('play').textContent = player ? 'Stopp' : 'Start';
+  $('play').setAttribute('aria-pressed', !!player);
+  if (player) requestAnimationFrame(showHead);
+}
+
+function make(tag, props, parent) {
+  const e = Object.assign(document.createElement(tag), props);
+  if (parent) parent.append(e);
+  return e;
+}
+
+const drumButtons = DRUMS.map(d => {
+  const row = make('div', {className: 'row'}, $('drums'));
+  make('span', {className: 'name', textContent: d.name}, row);
+  return Array.from({length: STEPS}, (_, step) => {
+    const b = make('button', {className: 'step' + (step % 4 ? '' : ' beat')}, row);
+    b.onclick = () => {
+      remember();
+      const hits = song.patterns[shown].drums[d.id];
+      hits[step] = (hits[step] + 1) % 3;
+      if (hits[step]) audition('drums', d.note);
+      changed();
+    };
+    return b;
+  });
+});
+
+const NOTE_NAMES = ['C', 'Cis', 'D', 'Dis', 'E', 'F', 'Fis', 'G', 'Gis', 'A', 'Ais', 'H'];
+const noteName = n => NOTE_NAMES[n % 12] + (Math.floor(n / 12) - 1);
+const isBlack = n => [1, 3, 6, 8, 10].includes(n % 12);
+const ROW = 18;
+const cursor = {step: 0, note: 60};
+
+function buildRoll() { // after a change of the part
+  const p = PARTS[part], roll = $('roll');
+  $('melodic').dataset.track = part;
+  $('keys').replaceChildren();
+  roll.replaceChildren();
+  roll.style.height = (p.high - p.low + 1) * ROW + 'px';
+  for (let n = p.high; n >= p.low; n--) {
+    const key = make('button', {textContent: noteName(n), className: isBlack(n) ? 'black' : '', tabIndex: -1}, $('keys'));
+    key.onclick = () => audition(part, n);
+    make('div', {className: 'line' + (isBlack(n) ? ' black' : '') + (n % 12 ? '' : ' c')}, roll).style.top = (p.high - n) * ROW + 'px';
+  }
+  for (let s = 1; s < STEPS; s++) make('div', {className: 'column' + (s % 4 ? '' : ' beat')}, roll).style.left = s * 100 / STEPS + '%';
+  make('div', {id: 'head'}, roll).style.width = 100 / STEPS + '%';
+  make('div', {id: 'cursor'}, roll).style.width = 100 / STEPS + '%';
+  cursor.note = Math.min(p.high, Math.max(p.low, cursor.note));
+  $('sliders').replaceChildren();
+  for (const [key, name] of SLIDERS) {
+    const label = make('label', {}, $('sliders'));
+    make('span', {textContent: name}, label);
+    slider(make('input', {type: 'range', min: 0, max: 127}, label), make('output', {}, label), song.sound[part], key, percent,
+      () => sendSound(part, key));
+  }
+  // show the notes of this part
+  const notes = song.patterns[shown][part].map(n => n.note);
+  const middle = notes.length ? (Math.min(...notes) + Math.max(...notes)) / 2 : (p.low + p.high) / 2;
+  $('rollWrap').scrollTop = (p.high - middle) * ROW - $('rollWrap').clientHeight / 2;
+}
+
+function showNotes() {
+  $('roll').querySelectorAll('.note').forEach(e => e.remove());
+  for (const n of song.patterns[shown][part]) {
+    const e = make('div', {className: 'note', title: noteName(n.note)}, $('roll'));
+    e.style.left = n.step * 100 / STEPS + '%';
+    e.style.width = n.length * 100 / STEPS + '%';
+    e.style.top = (PARTS[part].high - n.note) * ROW + 'px';
+  }
+}
+
+function showCursor() {
+  $('cursor').style.left = cursor.step * 100 / STEPS + '%';
+  $('cursor').style.top = (PARTS[part].high - cursor.note) * ROW + 'px';
+}
+
+const percent = v => Math.round(v / 1.27) + ' %';
+
+function slider(input, out, target, key, format, changedValue) {
+  const show = () => { input.value = target[key]; out.textContent = format(target[key]); };
+  input.oninput = () => { target[key] = +input.value; out.textContent = format(target[key]); store(); changedValue?.(); };
+  show();
+}
+
+function mute(button, p) {
+  button.textContent = 'Stumm';
+  button.setAttribute('aria-pressed', song.muted[p]);
+  button.setAttribute('aria-label', (p === 'drums' ? 'Schlagzeug' : PARTS[p].name) + ' stummschalten');
+  button.onclick = () => { song.muted[p] = !song.muted[p]; store(); mute(button, p); };
+}
+
+function showAll() {
+  $('bpm').value = song.bpm;
+  slider($('swing'), $('swingOut'), song, 'swing', v => v + ' %');
+  slider($('echo'), $('echoOut'), song, 'echo', v => v + ' %', () => send([0xB0, 94, Math.round(song.echo * 1.27)]));
+  slider($('reverb'), $('reverbOut'), song, 'reverb', v => v + ' %', () => send([0xB0, 91, Math.round(song.reverb * 1.27)]));
+  slider($('drumVolume'), $('drumVolumeOut'), song.sound.drums, 'volume', percent, () => sendSound('drums'));
+  mute($('muteDrums'), 'drums');
+  mute($('mutePart'), part);
+  $('tabs').replaceChildren();
+  for (const p in PARTS) {
+    const b = make('button', {textContent: PARTS[p].name}, $('tabs'));
+    b.dataset.track = p;
+    b.setAttribute('role', 'tab');
+    b.setAttribute('aria-selected', p === part);
+    b.onclick = () => { part = p; showAll(); };
+  }
+  buildRoll();
+  showCursor();
+  showPattern();
+}
+
+function showPattern() {
+  const pattern = song.patterns[shown];
+  $('patterns').replaceChildren();
+  $('order').replaceChildren();
+  $('append').replaceChildren();
+  [...LETTERS].forEach((letter, i) => {
+    const b = make('button', {textContent: letter}, $('patterns'));
+    b.setAttribute('aria-pressed', i === shown);
+    b.onclick = () => { shown = i; showPattern(); };
+    const add = make('button', {textContent: '+ ' + letter, disabled: song.order.length >= 32}, $('append'));
+    add.setAttribute('aria-label', `Pattern ${letter} anhängen`);
+    add.onclick = () => { remember(); song.order.push(i); changed(); };
+  });
+  song.order.forEach((p, i) => {
+    const b = make('button', {textContent: LETTERS[p], title: 'Entfernen', disabled: song.order.length === 1}, $('order'));
+    b.setAttribute('aria-label', `Pattern ${LETTERS[p]} an Stelle ${i + 1} entfernen`);
+    b.onclick = () => { remember(); song.order.splice(i, 1); changed(); };
+  });
+  $('songMode').setAttribute('aria-pressed', song.songMode);
+  $('songHint').textContent = song.songMode
+    ? 'Spielt die Pattern in dieser Reihenfolge. Klick auf einen Buchstaben entfernt ihn.'
+    : `Wiederholt nur das ausgewählte Pattern ${LETTERS[shown]}.`;
+  DRUMS.forEach((d, i) => drumButtons[i].forEach((b, step) => {
+    const v = pattern.drums[d.id][step];
+    b.dataset.v = v;
+    b.setAttribute('aria-label', `${d.name}, Schritt ${step + 1}: ${['aus', 'an', 'betont'][v]}`);
+  }));
+  showNotes();
+}
+
+function changed() { store(); showPattern(); }
+
+// ------------------------------------------------------------------ Editing notes
+
+const notesHere = () => song.patterns[shown][part];
+const noteAt = (step, note) => notesHere().find(n => n.note === note && step >= n.step && step < n.step + n.length);
+
+// The same key cannot sound twice, and the bass plays one note at a time.
+// `kept` wins: notes that start inside it go, notes that reach into it end earlier.
+function resolveOverlaps(kept) {
+  const list = notesHere();
+  for (const n of [...list]) {
+    if (n === kept || (!PARTS[part].mono && n.note !== kept.note)) continue;
+    if (n.step + n.length <= kept.step || n.step >= kept.step + kept.length) continue;
+    if (n.step < kept.step) n.length = kept.step - n.step;
+    else list.splice(list.indexOf(n), 1);
+  }
+}
+
+function addNote(step, note) {
+  const n = {step, note, length: 1};
+  notesHere().push(n);
+  audition(part, note);
+  return n;
+}
+function removeNote(n) { notesHere().splice(notesHere().indexOf(n), 1); }
+
+function pointed(event) {
+  const box = $('roll').getBoundingClientRect(), p = PARTS[part];
+  const x = (event.clientX - box.left) / box.width * STEPS;
+  return {
+    x, step: Math.min(STEPS - 1, Math.max(0, Math.floor(x))),
+    note: Math.min(p.high, Math.max(p.low, p.high - Math.floor((event.clientY - box.top) / ROW))),
+  };
+}
+
+let drag = null;
+$('roll').onpointerdown = event => {
+  if (event.button !== 0) return;
+  const at = pointed(event);
+  let n = noteAt(at.step, at.note), isNew = !n;
+  remember();
+  if (isNew) n = addNote(at.step, at.note);
+  const edge = 10 / $('roll').clientWidth * STEPS;
+  const resize = isNew || at.x > n.step + n.length - edge;
+  drag = {n, isNew, resize, grabbed: at.step - n.step, moved: false, from: at};
+  Object.assign(cursor, {step: at.step, note: at.note});
+  $('roll').setPointerCapture(event.pointerId);
+  showNotes();
+  showCursor();
+};
+$('roll').onpointermove = event => {
+  if (!drag) return;
+  const at = pointed(event), {n} = drag;
+  if (at.step === drag.from.step && at.note === drag.from.note && !drag.moved) return;
+  if (drag.resize) {
+    if (at.step === drag.from.step && !drag.moved) return;
+    n.length = Math.min(STEPS - n.step, Math.max(1, at.step - n.step + 1));
+  } else {
+    const step = Math.min(STEPS - n.length, Math.max(0, at.step - drag.grabbed));
+    if (at.note !== n.note) audition(part, at.note);
+    n.step = step;
+    n.note = at.note;
+  }
+  drag.moved = true;
+  showNotes();
+};
+$('roll').onpointerup = () => {
+  if (!drag) return;
+  if (!drag.isNew && !drag.moved) removeNote(drag.n);
+  else resolveOverlaps(drag.n);
+  drag = null;
+  changed();
+};
+$('roll').onpointercancel = () => { if (drag) { drag = null; undo(); } }; // the finger scrolls instead
+
+$('roll').onkeydown = event => {
+  const p = PARTS[part], n = noteAt(cursor.step, cursor.note);
+  const dx = {ArrowLeft: -1, ArrowRight: 1}[event.key] || 0, dy = {ArrowUp: 1, ArrowDown: -1}[event.key] || 0;
+  if (event.key === 'Enter') {
+    remember();
+    if (n) removeNote(n); else resolveOverlaps(addNote(cursor.step, cursor.note));
+    changed();
+  } else if (dx && event.shiftKey && n) {
+    remember();
+    n.length = Math.min(STEPS - n.step, Math.max(1, n.length + dx));
+    resolveOverlaps(n);
+    changed();
+  } else if (dx || dy) {
+    cursor.step = Math.min(STEPS - 1, Math.max(0, cursor.step + dx));
+    cursor.note = Math.min(p.high, Math.max(p.low, cursor.note + dy));
+    showCursor();
+    $('cursor').scrollIntoView({block: 'nearest', inline: 'nearest'});
+  } else return;
+  event.preventDefault();
+};
+
+// ------------------------------------------------------------------ Buttons
+
+function undo() {
+  if (!undoStack.length) return;
+  Object.assign(song, JSON.parse(undoStack.pop()));
+  if (player) player.order %= song.order.length;
+  $('undo').disabled = !undoStack.length;
+  changed();
+}
+
+$('connect').onclick = connect;
+$('play').onclick = () => player ? stop() : start();
+$('undo').onclick = undo;
+$('songMode').onclick = () => { song.songMode = !song.songMode; if (player) player.order = 0; changed(); };
+$('copy').onclick = () => { clipboard = JSON.stringify(song.patterns[shown]); $('paste').disabled = false; };
+$('paste').onclick = () => { remember(); song.patterns[shown] = JSON.parse(clipboard); changed(); };
+$('clear').onclick = () => { remember(); song.patterns[shown] = emptyPattern(); changed(); };
+$('bpm').oninput = () => { const v = +$('bpm').value; if (v >= 50 && v <= 200) { song.bpm = Math.round(v); store(); } };
+$('bpm').onchange = () => { song.bpm = Math.min(200, Math.max(50, Math.round(+$('bpm').value) || song.bpm)); $('bpm').value = song.bpm; store(); };
+
+$('save').onclick = () => {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(song)], {type: 'application/json'}));
+  make('a', {href: url, download: 'pico-song.json'}).click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+$('open').onclick = () => $('file').click();
+$('file').onchange = async () => {
+  const file = $('file').files[0];
+  $('file').value = '';
+  if (!file) return;
+  try {
+    const loaded = checkedSong(JSON.parse(await file.text()));
+    remember();
+    song = loaded;
+    if (player) player.order %= song.order.length;
+    store();
+    showAll();
+    sendSounds();
+  } catch (e) { $('songHint').textContent = 'Diese Datei ist kein Song des Pico Sequencers.'; }
+};
+
+document.onkeydown = event => {
+  const typing = event.target.matches('input[type=number]');
+  if (event.code === 'Space' && !typing && !event.target.closest('button')) { event.preventDefault(); $('play').click(); }
+  if (event.key === 'z' && (event.ctrlKey || event.metaKey) && !typing) { event.preventDefault(); undo(); }
+};
+window.addEventListener('pagehide', () => { if (player) { stop(); silence(); } });
+
+showAll();
+// Connect without a click when Chrome already has the permission
+navigator.permissions?.query({name: 'midi'}).then(p => { if (p.state === 'granted') connect(); }, () => {});
+</script>
+</body>
+</html>

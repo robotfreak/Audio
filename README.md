@@ -36,6 +36,10 @@ exists, so use PaulStoffregen/Audio on a Teensy.
   it needs 100 nF between pins 8 and 5, close to the chip. An H11L1 only needs 3.3 V, but has
   other pins.
 
+Web MIDI sequencer: `examples/Pico2/WebMidiSequencer` makes the Pico a USB MIDI synthesizer, with a sequencer page
+for Chrome. Upload the sketch, then open `web/sequencer.html` from its folder in Chrome. No
+board options need to change, and the Serial Monitor keeps working. Pico Audio Pack pins.
+
 Teensy Audio Library
 ====================
 
