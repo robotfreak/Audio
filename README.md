@@ -21,6 +21,9 @@ exists, so use PaulStoffregen/Audio on a Teensy.
 * Start with `examples/Pico2/DesignToolSynth`, or `examples/Pico2/PimoroniAudioPack` for
   the Pimoroni Pico Audio Pack, which uses other pins. The other folders in `examples/` are
   the original Teensy examples.
+* `examples/Pico2/StepSequencerSynth` is a self-playing synthesizer with a 16 step sequencer.
+  `examples/Pico2/VoiceBenchmark` measures how many voices fit on your board. Both use the
+  pins of the Pico Audio Pack.
 
 Teensy Audio Library
 ====================

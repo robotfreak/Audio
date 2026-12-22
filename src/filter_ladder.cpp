@@ -35,6 +35,10 @@
 
 // https://forum.pjrc.com/threads/60488?p=271078&viewfull=1#post271078
 
+// Arduino builds the Pico with -Os by default. With -O2 the synth objects need
+// 15 to 40 % fewer instructions, so use it here whatever the Tools menu says.
+#pragma GCC optimize ("O2")
+
 #include <Arduino.h>
 #include "filter_ladder.h"
 #include <math.h>
