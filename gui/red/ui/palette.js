@@ -184,8 +184,15 @@ RED.palette = (function() {
 		});
 	});
 	
+	function hideEmptyCategories() {
+		$(".palette-category").each(function() {
+			$(this).toggle($(this).find(".palette_node").length > 0);
+		});
+	}
+	
 	return {
 		add:addNodeType,
+		hideEmptyCategories:hideEmptyCategories,
 		remove:removeNodeType
 	};
 })();

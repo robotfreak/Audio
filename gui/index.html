@@ -24,7 +24,7 @@
   limitations under the License.
 -->
 <head>
-<title>Audio System Design Tool for Teensy Audio Library</title>
+<title>Audio System Design Tool for Pico 2</title>
 <link href="bootstrap/css/bootstrap.min.css" rel="stylesheet" media="screen">
 <link href="jquery/css/smoothness/jquery-ui-1.10.3.custom.min.css" rel="stylesheet" media="screen">
 <link rel="stylesheet" type="text/css" href="orion/built-editor.css"/>
@@ -53,7 +53,7 @@ span.mainfunction {color: #993300; font-weight: bolder}
 <div class="navbar navbar-inverse navbar-fixed-top">
 	<div class="navbar-inner">
 		<div class="container-fluid">
-			<span class="brand">Audio System Design Tool for <a href="http://www.pjrc.com/teensy/td_libs_Audio.html" target="_blank">Teensy Audio Library</a></span>
+			<span class="brand">Audio System Design Tool for <a href="https://github.com/robotfreak/Audio" target="_blank">Pico 2</a></span>
 			<div class="btn-group pull-right">
 				<a class="btn dropdown-toggle" data-toggle="dropdown" href="#"><i class="icon-align-justify"></i> <span class="caret"></span></a>
 				<ul class="dropdown-menu">
@@ -167,10 +167,9 @@ span.mainfunction {color: #993300; font-weight: bolder}
 <div id="node-dialog-error-deploy" class="hide">
 	<form class="form-horizontal">
 		<div id="node-dialog-error-deploy-noio" style="text-align: center; padding-top: 10px;">
-			<p>The workspace contains no input/output nodes!</p>
-			<p>You need an input or an output to export the data!</p>
-			<p>Without such a input/output function the exported
-			code will not run properly!</p>
+			<p>The workspace contains no output!</p>
+			<p>Add an i2s output (AudioOutputI2S). On the Pico 2 it
+			drives all other objects, without it nothing runs.</p>
 		</div>
 	</form>
 </div>
@@ -312,6 +311,7 @@ span.mainfunction {color: #993300; font-weight: bolder}
 <script src="orion/built-editor.min.js"></script>
 <script src="red/d3/d3.v3.min.js"></script>
 <script src="red/main.js"></script>
+<script src="red/pico2.js"></script>
 <script src="red/ui/state.js"></script>
 <script src="red/nodes.js"></script>
 <script src="red/storage.js"></script>
@@ -394,7 +394,7 @@ span.mainfunction {color: #993300; font-weight: bolder}
 		{"type":"AudioInputUSB",         "resource":"USB Rx Endpoint","shareable":false},
 		{"type":"AudioOutputI2S",        "resource":"I2S Device",    "shareable":true,  "setting":"I2S Master"},
 		{"type":"AudioOutputI2S",        "resource":"Sample Rate",   "shareable":true,  "setting":"Teensy Control"},
-		{"type":"AudioOutputI2S",        "resource":"OUT1A Pin",     "shareable":false},
+		{"type":"AudioOutputI2S",        "resource":"I2S Data Pin",     "shareable":false},
 		{"type":"AudioOutputI2SQuad",    "resource":"I2S Device",    "shareable":true,  "setting":"I2S Master"},
 		{"type":"AudioOutputI2SQuad",    "resource":"Sample Rate",   "shareable":true,  "setting":"Teensy Control"},
 		{"type":"AudioOutputI2SQuad",    "resource":"OUT1A Pin",     "shareable":false},
@@ -1496,19 +1496,10 @@ Returns the actual achieved attenuation of the anti-aliasing filter. If the inpu
 <script type="text/x-red" data-help-name="AudioOutputI2S">
 	<h3>Summary</h3>
 	<div class=tooltipinfo>
-	<p>Transmit 16 bit stereo audio to the
-	<a href="http://www.pjrc.com/store/teensy3_audio.html" target="_blank">audio shield</a>
-		or another I2S device, using I2S master mode.</p>
-	<p align=center><img src="img/audioshield_outputs.jpg"></p>
+	<p>Transmit 16 bit stereo audio to an I2S DAC, using I2S master mode.</p>
 	</div>
 	<h3>Boards Supported</h3>
-	<ul>
-	<li>Teensy 3.2
-	<li>Teensy 3.5
-	<li>Teensy 3.6
-	<li>Teensy 4.0
-	<li>Teensy 4.1
-	</ul>
+	<p>Pico 2, Pico 2 W and other boards with an RP2350, ARM cores only.</p>
 	<h3>Audio Connections</h3>
 	<table class=doc align=center cellpadding=3>
 		<tr class=top><th>Port</th><th>Purpose</th></tr>
@@ -1516,56 +1507,40 @@ Returns the actual achieved attenuation of the anti-aliasing filter. If the inpu
 		<tr class=odd><td align=center>In 1</td><td>Right Channel</td></tr>
 	</table>
 	<h3>Functions</h3>
-	<p>This object has no functions to call from the Arduino sketch.  It
-		simply streams data from its 2 input ports to the I2S hardware.</p>
+	<p class=func><span class=keyword>begin</span>(bclk, lrclk, data);</p>
+	<p class=desc>Only needed for other pins than the default ones, because
+		AudioMemory() starts the output.  Call it in setup(), on the same core
+		as AudioMemory().  lrclk must be bclk + 1.  Returns false if the
+		pins can not be used.
+	</p>
 	<h3>Hardware</h3>
-	<p align=center><img src="img/audioshield_backside.jpg"></p>
-	<p>The I2S signals are used in "master" mode, where Teensy creates
-		all 3 clock signals and controls all data timing.</p>
+	<p>The numbers are GPIO numbers (GP), not the pin numbers of the board.</p>
 	<table class=doc align=center cellpadding=3>
-		<tr class=top><th>T3.x<br>Pin</th><th>T4.x<br>Pin</th><th>Signal</th><th>Direction</th></tr>
-		<tr class=odd><td align=center>9</td><td align=center>21</td><td>BCLK</td><td>Output</td></tr>
-		<tr class=odd><td align=center>11</td><td align=center>23</td><td>MCLK</td><td>Output</td></tr>
-		<tr class=odd><td align=center>22</td><td align=center>7</td><td>TX</td><td>Output</td></tr>
-		<tr class=odd><td align=center>23</td><td align=center>20</td><td>LRCLK</td><td>Output</td></tr>
+		<tr class=top><th>Signal</th><th>Default</th><th>Pico Audio<br>Pack</th><th>Direction</th></tr>
+		<tr class=odd><td>BCLK</td><td align=center>GP20</td><td align=center>GP10</td><td>Output</td></tr>
+		<tr class=odd><td>LRCLK / WS</td><td align=center>GP21</td><td align=center>GP11</td><td>Output</td></tr>
+		<tr class=odd><td>DATA / DIN</td><td align=center>GP22</td><td align=center>GP9</td><td>Output</td></tr>
+		<tr class=odd><td>MUTE</td><td align=center>-</td><td align=center>GP22</td><td>Output, high = sound on</td></tr>
 	</table>
-	<p>Audio from
-		master mode I2S may be used in the same project as ADC, DAC and
-		PWM signals, because all remain in sync to Teensy's timing</p>
-	<p>Compatible CODEC Chips:
-		<ul>
-		<li><a href="https://www.pjrc.com/store/teensy3_audio.html">STGL5000</a>
-		<li><a href="https://forum.pjrc.com/threads/42665-New-Audio-Board!-TI-TLV320AIC3206">TLV320AIC3206</a>
-		<li><a href="https://forum.pjrc.com/threads/32276-HiFi-Audio-CODEC-Module-AK4558-evaluation-board-in-a-square-inch-PCB">AK4558</a>
-		</ul>
-	</p>
-	<p>Compatible DAC Chips:
-		<ul>
-		<li><a href="https://forum.pjrc.com/threads/53069-Teensy-with-PCM5102a-Module-via-I2S?p=183106&viewfull=1#post183106">PCM5102A</a>
-		<li><a href="https://forum.pjrc.com/threads/53069-Teensy-with-PCM5102a-Module-via-I2S?p=183176&viewfull=1#post183176">PCM1808</a>
-		<li><a href="https://forum.pjrc.com/threads/53069-Teensy-with-PCM5102a-Module-via-I2S?p=188244&viewfull=1#post188244">PCM5242</a>
-		<li><a href="https://forum.pjrc.com/threads/55137-I2S-output-with-CS4344?p=197919&viewfull=1#post197919">CS4344</a>
-		</ul>
-	</p>
+	<p>There is no master clock (MCLK).  Use a DAC that works without it, such as
+		the PCM5100A or PCM5102A.  On PCM5102A modules, connect SCK to GND.</p>
+	<p>For the Pimoroni Pico Audio Pack, add this to setup():</p>
+	<pre class=desc>
+AudioMemory(20);
+i2s1.begin(10, 11, 9);
+pinMode(22, OUTPUT);
+digitalWrite(22, HIGH); // sound on
+</pre>
 	<h3>Examples</h3>
-	<p>Nearly all the examples use this object.  Here are some of the highlights:</p>
-	<p class=exam>File &gt; Examples &gt; Audio &gt; HardwareTesting &gt; PassThroughStereo
+	<p class=exam>File &gt; Examples &gt; Audio &gt; Pico2 &gt; DesignToolSynth
 	</p>
-	<p class=exam>File &gt; Examples &gt; Audio &gt; SamplePlayer
+	<p class=exam>File &gt; Examples &gt; Audio &gt; Pico2 &gt; PimoroniAudioPack
 	</p>
-	<p class=exam>File &gt; Examples &gt; Audio &gt; Recorder
-	</p>
-	<p class=exam>File &gt; Examples &gt; Audio &gt; WavFilePlayer
-	</p>
-	<p class=exam>File &gt; Examples &gt; Audio &gt; Effects &gt; Chorus
-	</p>
-	<p class=exam>File &gt; Examples &gt; Audio &gt; Synthesis &gt; PlaySynthMusic
+	<p class=exam>File &gt; Examples &gt; Audio &gt; Pico2 &gt; StepSequencerSynth
 	</p>
 	<h3>Notes</h3>
-	<p>Normally, this object is used with the Audio Shield, which
-		is controlled separately by the "sgtl5000" object.</p>
-	<p>Only one I2S input and one I2S output object may be used.  Master
-		and slave modes may not be mixed (both must be of the same type).
+	<p>Every design needs this object, because it drives all others.  Only one
+		may be used.
 	</p>
 </script>
 <script type="text/x-red" data-template-name="AudioOutputI2S">
@@ -2879,8 +2854,8 @@ Returns the actual achieved attenuation of the anti-aliasing filter. If the inpu
 	</table>
 	<h3>Functions</h3>
 	<p class=func><span class=keyword>setMaxBuffers</span>(uint8);</p>
-	<p class=desc>Set the maximum buffer block count for the queue to limit its size - by default 32 blocks are used on Teensy 3.x
-	  and 80 on Teensy 4.x - this allows the value to be reduced so that the queue cannot get too far ahead, nor use up lots of
+	<p class=desc>Set the maximum buffer block count for the queue to limit its size - by default 80 blocks are used
+	  - this allows the value to be reduced so that the queue cannot get too far ahead, nor use up lots of
 	  audio blocks you might want for other purposes.  The minimum number of buffer blocks is 2.
 	</p>
 	<p class=func><span class=keyword>play</span>(int16);</p>
@@ -3905,7 +3880,6 @@ double s_freq = .0625;</p>
 	<div class=tooltipinfo>
 	<p>High quality stereo Reverb effect, based on Freeverb by Jezar at Dreampoint.
 	</p>
-	<p>Teensy 3.5 or 3.6 required to run stereo version.</p>
 	</div>
 	<h3>Audio Connections</h3>
 	<table class=doc align=center cellpadding=3>
@@ -3931,10 +3905,8 @@ double s_freq = .0625;</p>
 	<p class=exam>File &gt; Examples &gt; Audio &gt; Effects &gt; Freeverb_Stereo
 		</p>
 	<h3>Notes</h3>
-	<p>Freeverb mono consumes about 18% of the CPU time on Teensy 3.6 and
+	<p>Uses about 21% of the CPU time on a Pico 2 at 150 MHz and
 		requires about 45K of RAM.</p>
-	<p>Teensy 3.2 does not have enough RAM to
-		run this effect while playing WAV file and implementing USB Serial.</p>
 </script>
 <script type="text/x-red" data-template-name="AudioEffectFreeverbStereo">
 	<div class="form-row">
@@ -4168,16 +4140,9 @@ double s_freq = .0625;</p>
 		Each block allows about 2.9 milliseconds of delay, so AudioMemory
 		should be increased to allow for the longest delay tap.
 	</p>
-	<p>Each board has a maximum possible delay.
+	<p>The code allows up to 4 seconds.  A block uses 260 bytes, so 1 second
+		needs about 345 blocks or 90K of the 520K of RAM on the Pico 2.
 	</p>
-	<table class=doc align=center cellpadding=3>
-		<tr class=top><th>Board</th><th>Maximum</th></tr>
-		<tr class=odd><td>Teensy 3.0</td><td align=center>139.26 ms</td></tr>
-		<tr class=odd><td>Teensy 3.1</td><td align=center>449.39 ms</td></tr>
-		<tr class=odd><td>Teensy 3.2</td><td align=center>449.39 ms</td></tr>
-		<tr class=odd><td>Teensy 3.5</td><td align=center>1671.19 ms</td></tr>
-		<tr class=odd><td>Teensy 3.6</td><td align=center>2413.94 ms</td></tr>
-	</table>
 </script>
 <script type="text/x-red" data-template-name="AudioEffectDelay">
 	<div class="form-row">
@@ -4787,16 +4752,15 @@ double s_freq = .0625;</p>
 	<p class=exam>File &gt; Examples &gt; Audio &gt; Synthesis &gt; LadderFilter
 	</p>
 	<h3>Notes</h3>
-	<p>	Teensy 3.5 is the minimum hardware capable of running this filter.
-	</p>
 	<p>	When controlled by a signal, the equation for the filter
 		frequency is:
 	</p>
 	<p>
 		<img src="img/filter_formula.png">
 	</p>
-	<p>This filter uses floating point math.  It is recommended for use
-		on Teensy 4.0 or higher.
+	<p>This filter uses floating point math and a lot of CPU time.  On a Pico 2
+		at 150 MHz a voice with it uses about 31%, so two voices are the practical limit.
+		The state variable filter is much cheaper.
 	</p>
 </script>
 <script type="text/x-red" data-template-name="AudioFilterLadder">

@@ -420,14 +420,8 @@ RED.nodes = (function() {
 				}
 				for (var n = 0; n < names.length; n++) {
 					name = names[n].trim();
-					var gap = 10;
-					var def = node_defs[type];
-					var dW = Math.max(RED.view.defaults.width, RED.view.calculateTextWidth(name) + (def.inputs > 0 ? 7 : 0));
-					var dH = Math.max(RED.view.defaults.height,(Math.max(def.outputs, def.inputs)||0) * 15);
 					var newX = parseInt(coords ? coords[0] : 0) + n*20;
 					var newY = parseInt(coords ? coords[1] : 0) + n*20;
-					//newY = newY == 0 ? lastY + (dH * n) + gap : newY;
-					//lastY = Math.max(lastY, newY);
 					var node = new Object({"order": n, "id": name, "name": name, "type": type, "x": newX, "y": newY, "z": 0, "wires": []});
 					// netter solution: create new id
 					if (RED.nodes.node(node.id) !== null) {
@@ -530,6 +524,8 @@ RED.nodes = (function() {
 			$.each(node_defs, function (key, obj) {
 				words.push(key);
 			});
+			// importNodes() leaves these out and tells the user
+			words = words.concat(RED.pico2.unsupported);
 			traverseLines(newNodesStr);
 			linkCables(cables);
 		}
@@ -559,32 +555,25 @@ RED.nodes = (function() {
 			if (!$.isArray(newNodes)) {
 				newNodes = [newNodes];
 			}
-			var unknownTypes = [];
-			for (i=0;i<newNodes.length;i++) {
-				n = newNodes[i];
+			// leave out objects the Pico 2 does not have, their code would not compile
+			var skippedTypes = [];
+			newNodes = newNodes.filter(function(node) {
 				// TODO: remove workspace in next release+1
-				if (n.type != "workspace" && n.type != "tab" && !getType(n.type)) {
-					// TODO: get this UI thing out of here! (see below as well)
-					n.name = n.type;
-					n.type = "unknown";
-					if (unknownTypes.indexOf(n.name)==-1) {
-						unknownTypes.push(n.name);
-					}
-					if (n.x == null && n.y == null) {
-						// config node - remove it
-						newNodes.splice(i,1);
-						i--;
-					}
+				if (node.type == "workspace" || node.type == "tab" || getType(node.type)) {
+					return true;
+				}
+				if (skippedTypes.indexOf(node.type) == -1) {
+					skippedTypes.push(node.type);
+				}
+				return false;
+			});
+			if (skippedTypes.length > 0) {
+				RED.pico2.notifySkipped(skippedTypes);
+				if (newNodes.length === 0) {
+					return null;
 				}
 			}
 /*
-			if (unknownTypes.length > 0) {
-				var typeList = "<ul><li>"+unknownTypes.join("</li><li>")+"</li></ul>";
-				var type = "type"+(unknownTypes.length > 1?"s":"");
-				RED.notify("<strong>Imported unrecognised "+type+":</strong>"+typeList,"error",false,10000);
-				//"DO NOT DEPLOY while in this state.<br/>Either, add missing types to Node-RED, restart and then reload page,<br/>or delete unknown "+n.name+", rewire as required, and then deploy.","error");
-			}
-
 			for (i=0;i<newNodes.length;i++) {
 				n = newNodes[i];
 				// TODO: remove workspace in next release+1
