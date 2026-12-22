@@ -23,7 +23,7 @@ RED.sidebar.info = (function() {
 	content.style.paddingRight = "4px";
 
 	RED.sidebar.addTab("info",content);
-	$("#tab-info").html("<h3>Welcome</h3><p>The Audio System Design Tool lets you easily draw a system to process 16 bit, 44.1 kHz streaming audio while your Arduino sketch also runs.</p><p>Export will generate code to copy into the Arduino editor, to implement your system.</p><p>Most objects provide simple functions you can call from setup() or loop() to control your audio project!</p><h3>Offline Use</h3><p>This tool does not use a server.  A stand-alone copy is provided with the Teensy Audio Library, in the gui folder.</p><h3>Credits</h3><p>Special thanks to Nicholas O'Leary, Dave Conway-Jones and IBM.</p><p>Without their work on the open source <a href=\"http://nodered.org/\" target=\"_blank\">Node-RED</a> project, this graphical design tool would not have been possible!</p>");
+	$("#tab-info").html("<h3>Welcome</h3><p>This version is for the Raspberry Pi Pico 2 (RP2350) and only offers objects that run on it.</p><p>The Audio System Design Tool lets you easily draw a system to process 16 bit, 44.1 kHz streaming audio while your Arduino sketch also runs.</p><p>Export will generate code to copy into the Arduino editor, to implement your system.</p><p>Most objects provide simple functions you can call from setup() or loop() to control your audio project!</p><h3>Pins</h3><p>The sound comes out of the i2s object: BCLK = GP20, LRCLK = GP21, DATA = GP22. Click i2s in the list on the left for the wiring and for other pins.</p><h3>Offline Use</h3><p>This tool does not use a server.  A stand-alone copy is provided with the library, in the gui folder.</p><h3>Credits</h3><p>Special thanks to Nicholas O'Leary, Dave Conway-Jones and IBM.</p><p>Without their work on the open source <a href=\"http://nodered.org/\" target=\"_blank\">Node-RED</a> project, this graphical design tool would not have been possible!</p>");
 
 	function jsonFilter(key,value) {
 		if (key === "") {
@@ -90,7 +90,15 @@ RED.sidebar.info = (function() {
 		prefix = prefix == "" ? "<h3>" + key + "</h3>" : prefix;
 		if (!server) {
 			data = $("script[data-help-name|='" + key + "']").html();
-			$("#tab-info").html(prefix + '<div class="node-help">' + data + '</div>');
+			var note;
+			if (RED.pico2.isSupported(key)) {
+				note = '<p><small>Examples and CPU figures named here are from the Teensy version, unless they say Pico 2.'
+					+ ' Examples for the Pico 2 are in File &gt; Examples &gt; Audio &gt; Pico2.</small></p>';
+			} else {
+				prefix += '<p><strong>This object is not available on the Pico 2.</strong></p>';
+				note = '';
+			}
+			$("#tab-info").html(prefix + '<div class="node-help">' + data + note + '</div>');
 		} else {
 			$.get( "resources/help/" + key + ".html", function( data ) {
 				$("#tab-info").html(prefix + '<h2>' + key + '</h2><div class="node-help">' + data + '</div>');

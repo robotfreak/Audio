@@ -124,6 +124,12 @@ var RED = (function() {
 				}
 			}
 			cpp += "// GUItool: end automatically generated code\n";
+			for (var i=0; i<nns.length; i++) {
+				if (nns[i].type == "AudioOutputI2S") {
+					cpp += "\n// Default pins: BCLK = GP20, LRCLK/WS = GP21, DATA = GP22\n"
+						+ "// For other pins call " + make_name(nns[i]) + ".begin(bclk, bclk + 1, data); in setup()\n";
+				}
+			}
 			//console.log(cpp);
 
 			RED.view.state(RED.state.EXPORT);
@@ -252,8 +258,13 @@ var RED = (function() {
 			var data = $.parseJSON($("script[data-container-name|='NodeDefinitions']").html());
 			var nodes = data["nodes"];
 			$.each(nodes, function (key, val) {
-				RED.nodes.registerType(val["type"], val["data"]);
+				if (RED.pico2.isSupported(val["type"])) {
+					RED.nodes.registerType(val["type"], val["data"]);
+				} else {
+					RED.pico2.unsupported.push(val["type"]);
+				}
 			});
+			RED.palette.hideEmptyCategories();
 			RED.keyboard.add(/* ? */ 191, {shift: true}, function () {
 				showHelp();
 				d3.event.preventDefault();
