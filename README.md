@@ -24,8 +24,13 @@ exists, so use PaulStoffregen/Audio on a Teensy.
 * `examples/Pico2/StepSequencerSynth` is a self-playing synthesizer with a 16 step sequencer.
   `examples/Pico2/VoiceBenchmark` measures how many voices fit on your board. Both use the
   pins of the Pico Audio Pack.
-* `StepSequencerSynth` also plays notes from a MIDI keyboard on GP1 (Serial1). MIDI needs an
-  optocoupler, for example an H11L1 powered from 3.3 V.
+* `StepSequencerSynth` also plays notes from a MIDI keyboard on GP1 (Serial1) and follows its
+  MIDI clock. MIDI needs an optocoupler. With a 6N138: MIDI pin 4 through 220 ohm to pin 2, MIDI
+  pin 5 to pin 3, a 1N4148 across them (cathode to pin 2), pin 8 to 5 V (VBUS), pin 5 to GND,
+  pin 7 through 10k to GND, pin 6 to GP1 with a 1k pull-up to 3.3 V. Never pull GP1 up to 5 V.
+  A 6N137 is wired the same way, except that pin 7 (enable) goes to pin 8 and not to GND, and
+  it needs 100 nF between pins 8 and 5, close to the chip. An H11L1 only needs 3.3 V, but has
+  other pins.
 
 Teensy Audio Library
 ====================
