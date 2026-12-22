@@ -8,15 +8,21 @@
 // a filter and an envelope. No buttons or knobs are needed. The Serial Monitor
 // (115200) controls it, type h for the list of commands.
 //
+// A MIDI keyboard can play along on the same voices. Connect its MIDI output
+// through an optocoupler to GP1. Notes, velocity, pitch bend, modulation (opens
+// the filter) and the sustain pedal work, on all MIDI channels.
+//
 // To make your own song, edit the tables below "Song". For more voices raise
 // NUM_VOICES. The Serial Monitor shows the CPU load and reports dropouts.
 
 #include <Audio.h>
+#include "MidiInput.h"
 
 const int PIN_BCLK = 10;
 const int PIN_WS = 11; // always BCLK + 1
 const int PIN_DATA = 9;
 const int PIN_MUTE = 22; // low = muted
+const int PIN_MIDI_RX = 1; // Serial1
 
 // ---------------------------------------------------------------- Song
 
@@ -59,9 +65,12 @@ struct Voice {
   AudioConnection c3{mixer, 0, filter, 0};
   AudioConnection c4{filter, 0, envelope, 0};
 
-  uint32_t startedAt = 0; // step counter, to find the oldest voice
-  uint32_t endsAt = 0;
+  uint32_t startedAt = 0; // note counter, to find the oldest voice
+  uint32_t endsAt = 0;    // step when the sequencer releases the note
   bool held = false;
+  bool live = false;      // played on the keyboard, not by the sequencer
+  bool keyDown = false;   // false while only the sustain pedal holds the note
+  uint8_t note = 0;
 };
 
 Voice voices[NUM_VOICES];
@@ -125,7 +134,7 @@ AudioConnection m10(rightMixer, 0, i2s1, 1);
 
 AudioConnection voiceOut[NUM_VOICES];
 
-float noteToFrequency(int note) {
+float noteToFrequency(float note) {
   return 440.0f * powf(2.0f, (note - 69) / 12.0f);
 }
 
@@ -154,26 +163,51 @@ void updateDelayTime() {
   delay1.delay(1, stepMicros() * 2 / 1000.0f);
 }
 
-// A silent voice if there is one, else the oldest. Voices that were already
-// released are taken before voices that are still held.
+// Lower means this voice is taken first
+int voicePriority(const Voice &v) {
+  if (!v.held) return 0;       // already fading out
+  return v.live ? 2 : 1;       // take sequencer notes before keyboard notes
+}
+
+// A silent voice if there is one, else the oldest of the least important ones
 Voice &findVoice() {
   Voice *best = nullptr;
   for (Voice &v : voices) {
-    if (!v.envelope.isActive()) return v;
-    if (!best || (best->held && !v.held)
-        || (best->held == v.held && v.startedAt < best->startedAt)) {
+    if (!v.held && !v.envelope.isActive()) return v;
+    if (!best || voicePriority(v) < voicePriority(*best)
+        || (voicePriority(v) == voicePriority(*best)
+            && (int32_t)(v.startedAt - best->startedAt) < 0)) {
       best = &v;
     }
   }
   return *best;
 }
 
-Voice &playNote(int note, int lengthInSteps) {
-  Voice &v = findVoice();
-  float f = noteToFrequency(note);
+void setVoicePitch(Voice &v, float bend) {
+  float f = noteToFrequency(v.note + bend);
   v.osc1.frequency(f);
   v.osc2.frequency(f * 1.006f); // slightly detuned
-  v.startedAt = stepCount;
+}
+
+void setVoiceLevel(Voice &v, float level) {
+  v.mixer.gain(0, 0.5f * level);
+  v.mixer.gain(1, 0.5f * level);
+}
+
+void releaseVoice(Voice &v) {
+  v.envelope.noteOff();
+  v.held = false;
+}
+
+Voice &playNote(int note, int lengthInSteps) {
+  static uint32_t noteCount = 0;
+  Voice &v = findVoice();
+  v.note = note;
+  v.live = false;
+  v.keyDown = false;
+  setVoicePitch(v, 0);
+  setVoiceLevel(v, 1.0f);
+  v.startedAt = noteCount++;
   v.endsAt = stepCount + lengthInSteps;
   v.held = true;
   return v;
@@ -207,10 +241,7 @@ void playBass(int note) {
 
 void releaseFinishedNotes(bool all) {
   for (Voice &v : voices) {
-    if (v.held && (all || stepCount >= v.endsAt)) {
-      v.envelope.noteOff();
-      v.held = false;
-    }
+    if (v.held && !v.live && (all || stepCount >= v.endsAt)) releaseVoice(v);
   }
   if (all || stepCount >= bassEndsAt) bassEnvelope.noteOff();
 }
@@ -253,23 +284,107 @@ void runSequencer() {
   playStep();
 }
 
+// ---------------------------------------------------------------- MIDI keyboard
+
+const float BEND_RANGE = 2.0f; // semitones
+
+MidiParser midiParser;
+uint32_t midiMessages = 0;
+float pitchBend = 0;  // semitones
+float modulation = 0; // 0 to 1, opens the filter by up to 2 octaves
+bool pedalDown = false;
+
+void liveNoteOff(int note) {
+  for (Voice &v : voices) {
+    if (!v.held || !v.live || !v.keyDown || v.note != note) continue;
+    v.keyDown = false;
+    if (!pedalDown) releaseVoice(v);
+  }
+}
+
+void liveNoteOn(int note, int velocity) {
+  // the same key again while the pedal holds the first note
+  for (Voice &v : voices) {
+    if (v.held && v.live && v.note == note) releaseVoice(v);
+  }
+  Voice &v = playNote(note, 0);
+  v.live = true;
+  v.keyDown = true;
+  setVoicePitch(v, pitchBend);
+  setVoiceLevel(v, 0.25f + 1.0f * velocity / 127.0f);
+  v.envelope.attack(4);
+  v.envelope.decay(300);
+  v.envelope.sustain(0.6);
+  v.envelope.release(200);
+  v.envelope.noteOn();
+}
+
+void setPedal(bool down) {
+  pedalDown = down;
+  if (down) return;
+  for (Voice &v : voices) {
+    if (v.held && v.live && !v.keyDown) releaseVoice(v);
+  }
+}
+
+void allLiveNotesOff() {
+  pedalDown = false;
+  for (Voice &v : voices) {
+    if (v.held && v.live) releaseVoice(v);
+  }
+}
+
+void handleMidi(const MidiMessage &m) {
+  midiMessages++;
+  switch (m.type) {
+    case 0x90:
+      if (m.data2 > 0) liveNoteOn(m.data1, m.data2);
+      else liveNoteOff(m.data1); // velocity 0 means note off
+      break;
+    case 0x80:
+      liveNoteOff(m.data1);
+      break;
+    case 0xE0:
+      pitchBend = ((m.data2 << 7 | m.data1) - 8192) / 8192.0f * BEND_RANGE;
+      for (Voice &v : voices) {
+        if (v.live) setVoicePitch(v, pitchBend);
+      }
+      break;
+    case 0xB0:
+      if (m.data1 == 1) modulation = m.data2 / 127.0f;
+      else if (m.data1 == 64) setPedal(m.data2 >= 64);
+      else if (m.data1 == 120 || m.data1 == 123) allLiveNotesOff();
+      break;
+  }
+}
+
+void runMidi() {
+  while (Serial1.available()) {
+    MidiMessage m;
+    if (midiParser.parse(Serial1.read(), m)) handleMidi(m);
+  }
+}
+
+// ---------------------------------------------------------------- Filter
+
 // A slow sweep of the filter in all voices
 void runFilterSweep() {
   static uint32_t last = 0;
   if (millis() - last < 5) return;
   last = millis();
   float lfo = sinf(last * (2.0f * PI / 9000.0f)); // 9 seconds
-  float f = cutoff * powf(2.0f, lfo);
+  float f = cutoff * powf(2.0f, lfo + 2.0f * modulation);
+  f = min(f, 10000.0f);
   for (Voice &v : voices) v.filter.frequency(f);
 }
 
 // ---------------------------------------------------------------- Serial Monitor
 
 void printStatus() {
-  Serial.printf("%s, %s, %d BPM, cutoff %d Hz, CPU %.1f %% (max %.1f %%), audio memory max %d%s\n",
+  Serial.printf("%s, %s, %d BPM, cutoff %d Hz, CPU %.1f %% (max %.1f %%), audio memory max %d, MIDI messages %lu%s\n",
     i2sOk ? "I2S ok" : "I2S FAILED", playing ? "playing" : "stopped", bpm, (int)cutoff,
     AudioProcessorUsage(), AudioProcessorUsageMax(), AudioMemoryUsageMax(),
-    droppedAudio ? ", AUDIO DROPOUTS" : "");
+    (unsigned long)midiMessages, droppedAudio ? ", AUDIO DROPOUTS" : "");
   droppedAudio = false;
 }
 
@@ -314,6 +429,9 @@ void setup() {
   pinMode(LED_BUILTIN, OUTPUT);
   digitalWrite(LED_BUILTIN, HIGH); // shows that the program started
   Serial.begin(115200);
+  Serial1.setRX(PIN_MIDI_RX);
+  Serial1.begin(31250);
+  gpio_pull_up(PIN_MIDI_RX); // quiet when no keyboard is connected
 
   for (int i = 0; i < NUM_VOICES; i++) {
     Voice &v = voices[i];
@@ -388,6 +506,7 @@ void setup() {
 }
 
 void loop() {
+  runMidi();
   runSequencer();
   runFilterSweep();
   runCommands();

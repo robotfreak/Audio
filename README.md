@@ -24,6 +24,8 @@ exists, so use PaulStoffregen/Audio on a Teensy.
 * `examples/Pico2/StepSequencerSynth` is a self-playing synthesizer with a 16 step sequencer.
   `examples/Pico2/VoiceBenchmark` measures how many voices fit on your board. Both use the
   pins of the Pico Audio Pack.
+* `StepSequencerSynth` also plays notes from a MIDI keyboard on GP1 (Serial1). MIDI needs an
+  optocoupler, for example an H11L1 powered from 3.3 V.
 
 Teensy Audio Library
 ====================
