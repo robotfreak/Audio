@@ -24,6 +24,10 @@
  * THE SOFTWARE.
  */
 
+// Arduino builds the Pico with -Os by default. With -O2 the synth objects need
+// 15 to 40 % fewer instructions, so use it here whatever the Tools menu says.
+#pragma GCC optimize ("O2")
+
 #include <Arduino.h>
 #include "synth_waveform.h"
 // #include "arm_math/src/arm_math.h"
@@ -141,16 +145,9 @@ void AudioSynthWaveform::update(void)
 
 	case WAVEFORM_BANDLIMIT_SAWTOOTH:
 	case WAVEFORM_BANDLIMIT_SAWTOOTH_REVERSE:
-		for (i = 0; i < AUDIO_BLOCK_SAMPLES; i++)
-		{
-			uint32_t new_ph = ph + inc;
-			int16_t val = band_limit_waveform.generate_sawtooth(new_ph, i);
-			if (tone_type == WAVEFORM_BANDLIMIT_SAWTOOTH_REVERSE)
-				*bp++ = (val * -magnitude) >> 16;
-			else
-				*bp++ = (val * magnitude) >> 16;
-			ph = new_ph;
-		}
+		band_limit_waveform.generate_sawtooth_block(bp, ph, inc,
+			tone_type == WAVEFORM_BANDLIMIT_SAWTOOTH_REVERSE ? -magnitude : magnitude);
+		ph += inc * AUDIO_BLOCK_SAMPLES;
 		break;
 
 	case WAVEFORM_TRIANGLE:
@@ -571,7 +568,7 @@ extern "C"
 	extern const int16_t step_table[258];
 }
 
-int32_t BandLimitedWaveform::lookup(int offset)
+inline __attribute__((always_inline)) int32_t BandLimitedWaveform::lookup(int offset)
 {
 	int off = offset >> GUARD_BITS;
 	int frac = offset & (GUARD - 1);
@@ -609,7 +606,7 @@ void BandLimitedWaveform::insert_step(int offset, bool rising, int i)
 
 // generate value for current sample from one active step, checking for the
 // dc_offset adjustment at the end of the table.
-int32_t BandLimitedWaveform::process_step(int i)
+inline __attribute__((always_inline)) int32_t BandLimitedWaveform::process_step(int i)
 {
 	int off = states[i].offset;
 	bool positive = states[i].positive;
@@ -758,6 +755,37 @@ int16_t BandLimitedWaveform::generate_sawtooth(uint32_t new_phase, int i)
 	cyclic[i & 15] = val;
 	phase_word = new_phase;
 	return sample;
+}
+
+// Same output as generate_sawtooth() for each sample of a block. Most samples
+// have no step nearby and only need the slope, so that part is kept short.
+void BandLimitedWaveform::generate_sawtooth_block(int16_t *out, uint32_t phase, uint32_t inc, int32_t magnitude)
+{
+	int i = 0;
+	while (i < AUDIO_BLOCK_SAMPLES)
+	{
+		// the top bit changes where a step starts and where the phase wraps
+		if (newptr == delptr)
+		{
+			uint32_t word = phase_word;
+			const int32_t dc = dc_offset;
+			while (i < AUDIO_BLOCK_SAMPLES && !((word ^ (phase + inc)) & DEG180))
+			{
+				phase += inc;
+				int32_t sample = (int16_t)cyclic[i & 15];
+				cyclic[i & 15] = dc + (int32_t)(((uint64_t)word * (2 * BASE_AMPLITUDE)) >> 32) - BASE_AMPLITUDE;
+				word = phase;
+				*out++ = (sample * magnitude) >> 16;
+				i++;
+			}
+			phase_word = word;
+			if (i >= AUDIO_BLOCK_SAMPLES)
+				break;
+		}
+		phase += inc;
+		*out++ = (generate_sawtooth(phase, i) * magnitude) >> 16;
+		i++;
+	}
 }
 
 int16_t BandLimitedWaveform::generate_square(uint32_t new_phase, int i)

@@ -63,6 +63,7 @@ class BandLimitedWaveform
 public:
 	BandLimitedWaveform(void);
 	int16_t generate_sawtooth(uint32_t new_phase, int i);
+	void generate_sawtooth_block(int16_t *out, uint32_t phase, uint32_t inc, int32_t magnitude);
 	int16_t generate_square(uint32_t new_phase, int i);
 	int16_t generate_pulse(uint32_t new_phase, uint32_t pulse_width, int i);
 	void init_sawtooth(uint32_t freq_word);

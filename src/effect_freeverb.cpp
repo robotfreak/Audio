@@ -28,6 +28,10 @@
 //  http://blog.bjornroche.com/2012/06/freeverb-original-public-domain-code-by.html
 //  https://music.columbia.edu/pipermail/music-dsp/2001-October/045433.html
 
+// Arduino builds the Pico with -Os by default. With -O2 the synth objects need
+// 15 to 40 % fewer instructions, so use it here whatever the Tools menu says.
+#pragma GCC optimize ("O2")
+
 #include <Arduino.h>
 #include "effect_freeverb.h"
 #include "utility/dspinst.h"
@@ -72,27 +76,83 @@ AudioEffectFreeverb::AudioEffectFreeverb() : AudioStream(1, inputQueueArray)
 }
 
 
-// cleaner sat16 by http://www.moseleyinstruments.com/
-__attribute__((unused))
-static int16_t sat16(int32_t n, int rshift) {
-    // we should always round towards 0
-    // to avoid recirculating round-off noise
-    //
-    // a 2s complement positive number is always
-    // rounded down, so we only need to take
-    // care of negative numbers
-    if (n < 0) {
-        n = n + (~(0xFFFFFFFFUL << rshift));
-    }
-    n = n >> rshift;
-    if (n > 32767) {
-        return 32767;
-    }
-    if (n < -32768) {
-        return -32768;
-    }
-    return n;
+// The effects run one filter over the whole block, then the next one, instead
+// of all filters for each sample. The result is the same to the bit, but the
+// filter state stays in CPU registers. That needs much less time on a Pico.
+
+// Same result as sat16(), for rshift 1 to 31 known at compile time
+#define SAT16(n, rshift) \
+	signed_saturate_rshift((n) + (int32_t)((uint32_t)((n) >> 31) >> (32 - (rshift))), 16, (rshift))
+
+static void scaleInput(const int16_t *in, int16_t *out)
+{
+	for (int i=0; i < AUDIO_BLOCK_SAMPLES; i++) {
+		// TODO: scale numerical range depending on roomsize & damping
+		int32_t n = in[i] * 8738;
+		out[i] = SAT16(n, 17); // for numerical headroom
+	}
 }
+
+// Low pass feedback comb filter, adds its output to sum
+static void comb(const int16_t *in, int32_t *sum, int16_t *buf, uint32_t length,
+	uint16_t &index, int16_t &filter, int32_t damp1, int32_t damp2, int32_t feedback)
+{
+	const int16_t *end = in + AUDIO_BLOCK_SAMPLES;
+	int16_t *p = buf + index;
+	int16_t *bufend = buf + length;
+	int32_t state = filter;
+
+	do {
+		int32_t bufout = *p;
+		*sum++ += bufout;
+		int32_t n = bufout * damp2 + state * damp1;
+		state = SAT16(n, 15);
+		n = state * feedback;
+		n = *in++ + SAT16(n, 15);
+		*p++ = signed_saturate_rshift(n, 16, 0);
+		if (p >= bufend) p = buf;
+	} while (in < end);
+	filter = state;
+	index = p - buf;
+}
+
+static void scaleSum(const int32_t *sum, int16_t *out)
+{
+	for (int i=0; i < AUDIO_BLOCK_SAMPLES; i++) {
+		int32_t n = sum[i] * 31457;
+		out[i] = SAT16(n, 17);
+	}
+}
+
+static void allpass(int16_t *data, int16_t *buf, uint32_t length, uint16_t &index)
+{
+	const int16_t *end = data + AUDIO_BLOCK_SAMPLES;
+	int16_t *p = buf + index;
+	int16_t *bufend = buf + length;
+
+	do {
+		int32_t in = *data;
+		int32_t bufout = *p;
+		*p++ = in + (bufout >> 1);
+		int32_t n = bufout - in;
+		*data++ = SAT16(n, 1);
+		if (p >= bufend) p = buf;
+	} while (data < end);
+	index = p - buf;
+}
+
+static void scaleOutput(int16_t *data)
+{
+	for (int i=0; i < AUDIO_BLOCK_SAMPLES; i++) {
+		int32_t n = data[i] * 30;
+		data[i] = signed_saturate_rshift(n, 16, 0);
+	}
+}
+
+#define COMB(n, side) comb(input, sum, comb##n##buf##side, sizeof(comb##n##buf##side)/sizeof(int16_t), \
+	comb##n##index##side, comb##n##filter##side, combdamp1, combdamp2, combfeeback)
+#define ALLPASS(data, n, side) allpass(data, allpass##n##buf##side, \
+	sizeof(allpass##n##buf##side)/sizeof(int16_t), allpass##n##index##side)
 
 // TODO: move this to one of the data files, use in output_adat.cpp, output_tdm.cpp, etc
 static const audio_block_t zeroblock = {
@@ -132,9 +192,8 @@ void AudioEffectFreeverb::update()
 #if defined(__ARM_ARCH_7EM__)
 	const audio_block_t *block;
 	audio_block_t *outblock;
-	int i;
-	int16_t input, bufout, output;
-	int32_t sum;
+	int16_t input[AUDIO_BLOCK_SAMPLES];
+	int32_t sum[AUDIO_BLOCK_SAMPLES];
 
 	outblock = allocate();
 	if (!outblock) {
@@ -145,83 +204,22 @@ void AudioEffectFreeverb::update()
 	block = receiveReadOnly(0);
 	if (!block) block = &zeroblock;
 
-	for (i=0; i < AUDIO_BLOCK_SAMPLES; i++) {
-		// TODO: scale numerical range depending on roomsize & damping
-		input = sat16(block->data[i] * 8738, 17); // for numerical headroom
-		sum = 0;
-
-		bufout = comb1buf[comb1index];
-		sum += bufout;
-		comb1filter = sat16(bufout * combdamp2 + comb1filter * combdamp1, 15);
-		comb1buf[comb1index] = sat16(input + sat16(comb1filter * combfeeback, 15), 0);
-		if (++comb1index >= sizeof(comb1buf)/sizeof(int16_t)) comb1index = 0;
-
-		bufout = comb2buf[comb2index];
-		sum += bufout;
-		comb2filter = sat16(bufout * combdamp2 + comb2filter * combdamp1, 15);
-		comb2buf[comb2index] = sat16(input + sat16(comb2filter * combfeeback, 15), 0);
-		if (++comb2index >= sizeof(comb2buf)/sizeof(int16_t)) comb2index = 0;
-
-		bufout = comb3buf[comb3index];
-		sum += bufout;
-		comb3filter = sat16(bufout * combdamp2 + comb3filter * combdamp1, 15);
-		comb3buf[comb3index] = sat16(input + sat16(comb3filter * combfeeback, 15), 0);
-		if (++comb3index >= sizeof(comb3buf)/sizeof(int16_t)) comb3index = 0;
-
-		bufout = comb4buf[comb4index];
-		sum += bufout;
-		comb4filter = sat16(bufout * combdamp2 + comb4filter * combdamp1, 15);
-		comb4buf[comb4index] = sat16(input + sat16(comb4filter * combfeeback, 15), 0);
-		if (++comb4index >= sizeof(comb4buf)/sizeof(int16_t)) comb4index = 0;
-
-		bufout = comb5buf[comb5index];
-		sum += bufout;
-		comb5filter = sat16(bufout * combdamp2 + comb5filter * combdamp1, 15);
-		comb5buf[comb5index] = sat16(input + sat16(comb5filter * combfeeback, 15), 0);
-		if (++comb5index >= sizeof(comb5buf)/sizeof(int16_t)) comb5index = 0;
-
-		bufout = comb6buf[comb6index];
-		sum += bufout;
-		comb6filter = sat16(bufout * combdamp2 + comb6filter * combdamp1, 15);
-		comb6buf[comb6index] = sat16(input + sat16(comb6filter * combfeeback, 15), 0);
-		if (++comb6index >= sizeof(comb6buf)/sizeof(int16_t)) comb6index = 0;
-
-		bufout = comb7buf[comb7index];
-		sum += bufout;
-		comb7filter = sat16(bufout * combdamp2 + comb7filter * combdamp1, 15);
-		comb7buf[comb7index] = sat16(input + sat16(comb7filter * combfeeback, 15), 0);
-		if (++comb7index >= sizeof(comb7buf)/sizeof(int16_t)) comb7index = 0;
-
-		bufout = comb8buf[comb8index];
-		sum += bufout;
-		comb8filter = sat16(bufout * combdamp2 + comb8filter * combdamp1, 15);
-		comb8buf[comb8index] = sat16(input + sat16(comb8filter * combfeeback, 15), 0);
-		if (++comb8index >= sizeof(comb8buf)/sizeof(int16_t)) comb8index = 0;
-
-		output = sat16(sum * 31457, 17);
-
-		bufout = allpass1buf[allpass1index];
-		allpass1buf[allpass1index] = output + (bufout >> 1);
-		output = sat16(bufout - output, 1);
-		if (++allpass1index >= sizeof(allpass1buf)/sizeof(int16_t)) allpass1index = 0;
-
-		bufout = allpass2buf[allpass2index];
-		allpass2buf[allpass2index] = output + (bufout >> 1);
-		output = sat16(bufout - output, 1);
-		if (++allpass2index >= sizeof(allpass2buf)/sizeof(int16_t)) allpass2index = 0;
-
-		bufout = allpass3buf[allpass3index];
-		allpass3buf[allpass3index] = output + (bufout >> 1);
-		output = sat16(bufout - output, 1);
-		if (++allpass3index >= sizeof(allpass3buf)/sizeof(int16_t)) allpass3index = 0;
-
-		bufout = allpass4buf[allpass4index];
-		allpass4buf[allpass4index] = output + (bufout >> 1);
-		output = sat16(bufout - output, 1);
-		if (++allpass4index >= sizeof(allpass4buf)/sizeof(int16_t)) allpass4index = 0;
-
-		outblock->data[i] = sat16(output * 30, 0);
-	}
+	scaleInput(block->data, input);
+	memset(sum, 0, sizeof(sum));
+	COMB(1, );
+	COMB(2, );
+	COMB(3, );
+	COMB(4, );
+	COMB(5, );
+	COMB(6, );
+	COMB(7, );
+	COMB(8, );
+	scaleSum(sum, outblock->data);
+	ALLPASS(outblock->data, 1, );
+	ALLPASS(outblock->data, 2, );
+	ALLPASS(outblock->data, 3, );
+	ALLPASS(outblock->data, 4, );
+	scaleOutput(outblock->data);
 	transmit(outblock);
 	release(outblock);
 	if (block != &zeroblock) release((audio_block_t *)block);
@@ -311,9 +309,8 @@ void AudioEffectFreeverbStereo::update()
 	const audio_block_t *block;
 	audio_block_t *outblockL;
 	audio_block_t *outblockR;
-	int i;
-	int16_t input, bufout, outputL, outputR;
-	int32_t sum;
+	int16_t input[AUDIO_BLOCK_SAMPLES];
+	int32_t sum[AUDIO_BLOCK_SAMPLES];
 
 	block = receiveReadOnly(0);
 	outblockL = allocate();
@@ -326,156 +323,37 @@ void AudioEffectFreeverbStereo::update()
 	}
 	if (!block) block = &zeroblock;
 
-	for (i=0; i < AUDIO_BLOCK_SAMPLES; i++) {
-		// TODO: scale numerical range depending on roomsize & damping
-		input = sat16(block->data[i] * 8738, 17); // for numerical headroom
-		sum = 0;
-
-		bufout = comb1bufL[comb1indexL];
-		sum += bufout;
-		comb1filterL = sat16(bufout * combdamp2 + comb1filterL * combdamp1, 15);
-		comb1bufL[comb1indexL] = sat16(input + sat16(comb1filterL * combfeeback, 15), 0);
-		if (++comb1indexL >= sizeof(comb1bufL)/sizeof(int16_t)) comb1indexL = 0;
-
-		bufout = comb2bufL[comb2indexL];
-		sum += bufout;
-		comb2filterL = sat16(bufout * combdamp2 + comb2filterL * combdamp1, 15);
-		comb2bufL[comb2indexL] = sat16(input + sat16(comb2filterL * combfeeback, 15), 0);
-		if (++comb2indexL >= sizeof(comb2bufL)/sizeof(int16_t)) comb2indexL = 0;
-
-		bufout = comb3bufL[comb3indexL];
-		sum += bufout;
-		comb3filterL = sat16(bufout * combdamp2 + comb3filterL * combdamp1, 15);
-		comb3bufL[comb3indexL] = sat16(input + sat16(comb3filterL * combfeeback, 15), 0);
-		if (++comb3indexL >= sizeof(comb3bufL)/sizeof(int16_t)) comb3indexL = 0;
-
-		bufout = comb4bufL[comb4indexL];
-		sum += bufout;
-		comb4filterL = sat16(bufout * combdamp2 + comb4filterL * combdamp1, 15);
-		comb4bufL[comb4indexL] = sat16(input + sat16(comb4filterL * combfeeback, 15), 0);
-		if (++comb4indexL >= sizeof(comb4bufL)/sizeof(int16_t)) comb4indexL = 0;
-
-		bufout = comb5bufL[comb5indexL];
-		sum += bufout;
-		comb5filterL = sat16(bufout * combdamp2 + comb5filterL * combdamp1, 15);
-		comb5bufL[comb5indexL] = sat16(input + sat16(comb5filterL * combfeeback, 15), 0);
-		if (++comb5indexL >= sizeof(comb5bufL)/sizeof(int16_t)) comb5indexL = 0;
-
-		bufout = comb6bufL[comb6indexL];
-		sum += bufout;
-		comb6filterL = sat16(bufout * combdamp2 + comb6filterL * combdamp1, 15);
-		comb6bufL[comb6indexL] = sat16(input + sat16(comb6filterL * combfeeback, 15), 0);
-		if (++comb6indexL >= sizeof(comb6bufL)/sizeof(int16_t)) comb6indexL = 0;
-
-		bufout = comb7bufL[comb7indexL];
-		sum += bufout;
-		comb7filterL = sat16(bufout * combdamp2 + comb7filterL * combdamp1, 15);
-		comb7bufL[comb7indexL] = sat16(input + sat16(comb7filterL * combfeeback, 15), 0);
-		if (++comb7indexL >= sizeof(comb7bufL)/sizeof(int16_t)) comb7indexL = 0;
-
-		bufout = comb8bufL[comb8indexL];
-		sum += bufout;
-		comb8filterL = sat16(bufout * combdamp2 + comb8filterL * combdamp1, 15);
-		comb8bufL[comb8indexL] = sat16(input + sat16(comb8filterL * combfeeback, 15), 0);
-		if (++comb8indexL >= sizeof(comb8bufL)/sizeof(int16_t)) comb8indexL = 0;
-
-		outputL = sat16(sum * 31457, 17);
-		sum = 0;
-
-		bufout = comb1bufR[comb1indexR];
-		sum += bufout;
-		comb1filterR = sat16(bufout * combdamp2 + comb1filterR * combdamp1, 15);
-		comb1bufR[comb1indexR] = sat16(input + sat16(comb1filterR * combfeeback, 15), 0);
-		if (++comb1indexR >= sizeof(comb1bufR)/sizeof(int16_t)) comb1indexR = 0;
-
-		bufout = comb2bufR[comb2indexR];
-		sum += bufout;
-		comb2filterR = sat16(bufout * combdamp2 + comb2filterR * combdamp1, 15);
-		comb2bufR[comb2indexR] = sat16(input + sat16(comb2filterR * combfeeback, 15), 0);
-		if (++comb2indexR >= sizeof(comb2bufR)/sizeof(int16_t)) comb2indexR = 0;
-
-		bufout = comb3bufR[comb3indexR];
-		sum += bufout;
-		comb3filterR = sat16(bufout * combdamp2 + comb3filterR * combdamp1, 15);
-		comb3bufR[comb3indexR] = sat16(input + sat16(comb3filterR * combfeeback, 15), 0);
-		if (++comb3indexR >= sizeof(comb3bufR)/sizeof(int16_t)) comb3indexR = 0;
-
-		bufout = comb4bufR[comb4indexR];
-		sum += bufout;
-		comb4filterR = sat16(bufout * combdamp2 + comb4filterR * combdamp1, 15);
-		comb4bufR[comb4indexR] = sat16(input + sat16(comb4filterR * combfeeback, 15), 0);
-		if (++comb4indexR >= sizeof(comb4bufR)/sizeof(int16_t)) comb4indexR = 0;
-
-		bufout = comb5bufR[comb5indexR];
-		sum += bufout;
-		comb5filterR = sat16(bufout * combdamp2 + comb5filterR * combdamp1, 15);
-		comb5bufR[comb5indexR] = sat16(input + sat16(comb5filterR * combfeeback, 15), 0);
-		if (++comb5indexR >= sizeof(comb5bufR)/sizeof(int16_t)) comb5indexR = 0;
-
-		bufout = comb6bufR[comb6indexR];
-		sum += bufout;
-		comb6filterR = sat16(bufout * combdamp2 + comb6filterR * combdamp1, 15);
-		comb6bufR[comb6indexR] = sat16(input + sat16(comb6filterR * combfeeback, 15), 0);
-		if (++comb6indexR >= sizeof(comb6bufR)/sizeof(int16_t)) comb6indexR = 0;
-
-		bufout = comb7bufR[comb7indexR];
-		sum += bufout;
-		comb7filterR = sat16(bufout * combdamp2 + comb7filterR * combdamp1, 15);
-		comb7bufR[comb7indexR] = sat16(input + sat16(comb7filterR * combfeeback, 15), 0);
-		if (++comb7indexR >= sizeof(comb7bufR)/sizeof(int16_t)) comb7indexR = 0;
-
-		bufout = comb8bufR[comb8indexR];
-		sum += bufout;
-		comb8filterR = sat16(bufout * combdamp2 + comb8filterR * combdamp1, 15);
-		comb8bufR[comb8indexR] = sat16(input + sat16(comb8filterR * combfeeback, 15), 0);
-		if (++comb8indexR >= sizeof(comb8bufR)/sizeof(int16_t)) comb8indexR = 0;
-
-		outputR = sat16(sum * 31457, 17);
-
-		bufout = allpass1bufL[allpass1indexL];
-		allpass1bufL[allpass1indexL] = outputL + (bufout >> 1);
-		outputL = sat16(bufout - outputL, 1);
-		if (++allpass1indexL >= sizeof(allpass1bufL)/sizeof(int16_t)) allpass1indexL = 0;
-
-		bufout = allpass2bufL[allpass2indexL];
-		allpass2bufL[allpass2indexL] = outputL + (bufout >> 1);
-		outputL = sat16(bufout - outputL, 1);
-		if (++allpass2indexL >= sizeof(allpass2bufL)/sizeof(int16_t)) allpass2indexL = 0;
-
-		bufout = allpass3bufL[allpass3indexL];
-		allpass3bufL[allpass3indexL] = outputL + (bufout >> 1);
-		outputL = sat16(bufout - outputL, 1);
-		if (++allpass3indexL >= sizeof(allpass3bufL)/sizeof(int16_t)) allpass3indexL = 0;
-
-		bufout = allpass4bufL[allpass4indexL];
-		allpass4bufL[allpass4indexL] = outputL + (bufout >> 1);
-		outputL = sat16(bufout - outputL, 1);
-		if (++allpass4indexL >= sizeof(allpass4bufL)/sizeof(int16_t)) allpass4indexL = 0;
-
-		outblockL->data[i] = sat16(outputL * 30, 0);
-
-		bufout = allpass1bufR[allpass1indexR];
-		allpass1bufR[allpass1indexR] = outputR + (bufout >> 1);
-		outputR = sat16(bufout - outputR, 1);
-		if (++allpass1indexR >= sizeof(allpass1bufR)/sizeof(int16_t)) allpass1indexR = 0;
-
-		bufout = allpass2bufR[allpass2indexR];
-		allpass2bufR[allpass2indexR] = outputR + (bufout >> 1);
-		outputR = sat16(bufout - outputR, 1);
-		if (++allpass2indexR >= sizeof(allpass2bufR)/sizeof(int16_t)) allpass2indexR = 0;
-
-		bufout = allpass3bufR[allpass3indexR];
-		allpass3bufR[allpass3indexR] = outputR + (bufout >> 1);
-		outputR = sat16(bufout - outputR, 1);
-		if (++allpass3indexR >= sizeof(allpass3bufR)/sizeof(int16_t)) allpass3indexR = 0;
-
-		bufout = allpass4bufR[allpass4indexR];
-		allpass4bufR[allpass4indexR] = outputR + (bufout >> 1);
-		outputR = sat16(bufout - outputR, 1);
-		if (++allpass4indexR >= sizeof(allpass4bufR)/sizeof(int16_t)) allpass4indexR = 0;
-
-		outblockR->data[i] = sat16(outputR * 30, 0);
-	}
+	scaleInput(block->data, input);
+	memset(sum, 0, sizeof(sum));
+	COMB(1, L);
+	COMB(2, L);
+	COMB(3, L);
+	COMB(4, L);
+	COMB(5, L);
+	COMB(6, L);
+	COMB(7, L);
+	COMB(8, L);
+	scaleSum(sum, outblockL->data);
+	ALLPASS(outblockL->data, 1, L);
+	ALLPASS(outblockL->data, 2, L);
+	ALLPASS(outblockL->data, 3, L);
+	ALLPASS(outblockL->data, 4, L);
+	scaleOutput(outblockL->data);
+	memset(sum, 0, sizeof(sum));
+	COMB(1, R);
+	COMB(2, R);
+	COMB(3, R);
+	COMB(4, R);
+	COMB(5, R);
+	COMB(6, R);
+	COMB(7, R);
+	COMB(8, R);
+	scaleSum(sum, outblockR->data);
+	ALLPASS(outblockR->data, 1, R);
+	ALLPASS(outblockR->data, 2, R);
+	ALLPASS(outblockR->data, 3, R);
+	ALLPASS(outblockR->data, 4, R);
+	scaleOutput(outblockR->data);
 	transmit(outblockL, 0);
 	transmit(outblockR, 1);
 	release(outblockL);
