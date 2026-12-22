@@ -1,7 +1,8 @@
 // Fault finder for the Teensy Audio Adaptor Board (SGTL5000) on a Pico 2 or 2 W.
 // Wiring as in the TeensyAudioBoard example.
 //
-// Repeats three phases:
+// First tests the I2C connection. If it is not perfect, the LED flickers and only
+// this test repeats. Otherwise it repeats three phases:
 //   LED on, 4 s:        noise from the open microphone input. It is made on the board,
 //                       so it does not need the data wire (DIN).
 //   LED blinking, 4 s:  440 Hz tone from the Pico, needs BCLK, LRCLK and DIN.
@@ -88,16 +89,74 @@ void report() {
   Serial.printf("  audio CPU max %.2f %%\n", AudioProcessorUsageMax());
 }
 
+// The board pulls SDA and SCL up to 3.3 V, much stronger than the Pico pulls down.
+// Low means that the wire is open or the board has no power.
+void checkPullup(const char *name, int pin) {
+  gpio_init(pin);
+  gpio_set_dir(pin, GPIO_OUT);
+  gpio_put(pin, 0);
+  delayMicroseconds(20);
+  gpio_set_dir(pin, GPIO_IN);
+  gpio_disable_pulls(pin);
+  gpio_pull_down(pin);
+  delayMicroseconds(200);
+  Serial.printf("  %-3s GP%d: %s\n", name, pin, gpio_get(pin) ? "connected" : "NOT CONNECTED or no 3.3V");
+  gpio_disable_pulls(pin);
+}
+
+int goodReads(void) {
+  int good = 0;
+  for (int i = 0; i < 200; i++) {
+    if ((codec.get(0x0000) & 0xFF00) == 0xA000) good++;
+  }
+  return good;
+}
+
+// The chip only answers on I2C while it gets MCLK.
+bool checkI2C(void) {
+  Serial.println("\n--- I2C check, good reads out of 200 ---");
+  const gpio_drive_strength strength[] = {GPIO_DRIVE_STRENGTH_2MA, GPIO_DRIVE_STRENGTH_4MA,
+    GPIO_DRIVE_STRENGTH_8MA, GPIO_DRIVE_STRENGTH_12MA};
+  const int mA[] = {2, 4, 8, 12};
+  int normal = 0;
+  for (int i = 0; i < 4; i++) {
+    gpio_set_drive_strength(15, strength[i]);
+    delay(5);
+    int good = goodReads();
+    if (mA[i] == 4) normal = good;
+    Serial.printf("  MCLK with %2d mA: %d\n", mA[i], good);
+  }
+  gpio_set_drive_strength(15, GPIO_DRIVE_STRENGTH_4MA);
+
+  gpio_function_t function = gpio_get_function(15);
+  gpio_init(15); // input, stops the clock at the pin
+  delay(5);
+  Serial.printf("  MCLK off:        %d (should be much lower)\n", goodReads());
+  gpio_set_function(15, function);
+  delay(5);
+  return normal == 200;
+}
+
 void setup() {
   pinMode(LED_BUILTIN, OUTPUT);
   digitalWrite(LED_BUILTIN, HIGH);
   Serial.begin(115200);
   delay(1000);
 
+  while (!Serial && millis() < 10000) delay(10); // time to open the Serial Monitor
   AudioMemory(10);
-  while (!codec.enable()) {
-    flicker("SGTL5000 does not answer, check SDA, SCL, MCLK, 3.3V and GND");
+  while (true) {
+    Serial.println("\n--- Teensy Audio Board check v3 ---");
+    Wire.end();
+    checkPullup("SDA", 4);
+    checkPullup("SCL", 5);
+    checkPin("MCLK", 15);
+    Wire.begin();
+    if (checkI2C() && codec.enable()) break;
+    flicker("I2C is not reliable, check SDA, SCL, MCLK, 3.3V and GND");
+    delay(2000);
   }
+  Serial.println("I2C ok");
   codec.volume(0.6);
   codec.inputSelect(AUDIO_INPUT_MIC);
   codec.micGain(63);

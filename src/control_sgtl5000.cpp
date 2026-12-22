@@ -588,7 +588,15 @@ bool AudioControlSGTL5000::enable(const unsigned extMCLK, const uint32_t pllFreq
 	write(CHIP_ANA_CTRL, 0x0036);  // enable zero cross detectors
 
 	semi_automated = true;
-	return true;
+
+	// One acknowledged write does not prove that the others arrived. With a bad
+	// MCLK, SDA or SCL connection only some transfers work, so read back.
+	return (read(CHIP_ID) & 0xFF00) == 0xA000
+		&& read(CHIP_DIG_POWER) == 0x0073
+		&& read(CHIP_CLK_CTRL) == (extMCLK > 0 ? 0x0007 : 0x0004)
+		&& read(CHIP_SSS_CTRL) == 0x0010
+		&& read(CHIP_DAC_VOL) == 0x3C3C
+		&& read(CHIP_ANA_CTRL) == 0x0036;
 }
 
 

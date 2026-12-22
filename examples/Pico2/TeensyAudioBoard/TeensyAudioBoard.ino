@@ -20,7 +20,7 @@
 // export from the Audio System Design Tool (gui/index.html).
 //
 // LED: blinks with the notes = fine, blinks very fast = the board does not answer
-// on I2C, stays on = the I2S output did not start.
+// correctly on I2C, stays on = the I2S output did not start.
 
 #include <Audio.h>
 #include <Wire.h>
