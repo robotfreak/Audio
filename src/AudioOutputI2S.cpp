@@ -1,9 +1,24 @@
 #include "AudioOutputI2S.h"
+#include <hardware/clocks.h>
+#include <pico/stdlib.h>
 
 // Define the static I2S instance
 I2S AudioOutputI2S::i2s(OUTPUT);
 
 AudioOutputI2S *AudioOutputI2S::instance = NULL;
+bool AudioOutputI2S::mclkNeeded = false;
+
+// The I2S library rounds both dividers down to integers. BCLK (64 x fs) and MCLK
+// (256 x fs) only keep their fixed ratio if the CPU clock is just above a multiple
+// of 2 * MCLK. The normal 150 MHz is not.
+static bool setClockForMCLK(void) {
+  const uint32_t mclkSM = 2 * 256 * AUDIO_SAMPLE_RATE;
+  const uint32_t bclkSM = 2 * 64 * AUDIO_SAMPLE_RATE;
+  uint32_t khz = (clock_get_hz(clk_sys) >= 250000000) ? 271200 : 135600;
+  if (clock_get_hz(clk_sys) != khz * 1000 && !set_sys_clock_khz(khz, false)) return false;
+  uint32_t hz = clock_get_hz(clk_sys);
+  return hz / bclkSM == 4 * (hz / mclkSM);
+}
 
 AudioOutputI2S::AudioOutputI2S()
   : AudioStream(2, inputQueueArray) {
@@ -17,15 +32,20 @@ void AudioOutputI2S::autostartDefault(void) {
 
 extern void I2S_Transmitted(void);
 
-bool AudioOutputI2S::begin(uint pBCLK, uint pWS, uint pDOUT) {
+bool AudioOutputI2S::begin(uint pBCLK, uint pWS, uint pDOUT, int pMCLK) {
+  if (pMCLK == MCLK_AUTO) pMCLK = mclkNeeded ? MCLK_DEFAULT_PIN : MCLK_NONE;
   if (pWS != pBCLK + 1) {
     Serial.println("AudioOutputI2S: WS must be the pin after BCLK");
     return false;
   }
   if (started) {
-    if (pBCLK == startedBCLK && pDOUT == startedDOUT) return true;
+    if (pBCLK == startedBCLK && pDOUT == startedDOUT && pMCLK == startedMCLK) return true;
     if (get_core_num() != startedCore) {
       Serial.println("AudioOutputI2S: call begin() and AudioMemory() on the same core");
+      return false;
+    }
+    if (startedMCLK != MCLK_NONE && pMCLK == MCLK_NONE) {
+      Serial.println("AudioOutputI2S: MCLK can not be switched off again");
       return false;
     }
     i2s.end();
@@ -33,6 +53,7 @@ bool AudioOutputI2S::begin(uint pBCLK, uint pWS, uint pDOUT) {
     pinMode(startedBCLK, INPUT);
     pinMode(startedBCLK + 1, INPUT);
     pinMode(startedDOUT, INPUT);
+    if (startedMCLK != MCLK_NONE) pinMode(startedMCLK, INPUT);
     started = false;
   }
 
@@ -47,6 +68,13 @@ bool AudioOutputI2S::begin(uint pBCLK, uint pWS, uint pDOUT) {
   }
   i2s.onTransmit(I2S_Transmitted);
 
+  if (pMCLK != MCLK_NONE) {
+    if (!setClockForMCLK() || !i2s.setMCLK(pMCLK) || !i2s.setMCLKmult(256)) {
+      Serial.println("AudioOutputI2S: MCLK not possible");
+      return false;
+    }
+  }
+
   if (!i2s.begin()) {
     Serial.println("AudioOutputI2S: failed to start I2S");
     return false;
@@ -54,6 +82,7 @@ bool AudioOutputI2S::begin(uint pBCLK, uint pWS, uint pDOUT) {
   started = true;
   startedBCLK = pBCLK;
   startedDOUT = pDOUT;
+  startedMCLK = pMCLK;
   startedCore = get_core_num();
   update_setup();
   return true;

@@ -11,13 +11,16 @@ exists, so use PaulStoffregen/Audio on a Teensy.
 * Board: Pico 2 or another RP2350 board, ARM cores only. The RP2040 will not work.
 * Default I2S pins: BCLK = GP20, LRCLK/WS = GP21, data = GP22. For other pins call
   `i2s1.begin(bclk, bclk + 1, data)` in `setup()`.
+* Teensy Audio Board: add the SGTL5000 object in the design tool. MCLK is then output on
+  GP15 and I2C uses SDA = GP4, SCL = GP5. The CPU clock changes to 135.6 MHz, so the
+  clocks divide exactly. Wiring: `examples/Pico2/TeensyAudioBoard`.
 * Exports from the Audio System Design Tool (`gui/index.html`) compile unchanged if
   they only use supported objects. `AudioMemory()` starts the output.
 * Supported: all synth, effect, filter, mixer and analyze objects except
-  `AudioEffectDelayExternal`, plus `AudioPlayMemory`, `AudioPlayQueue` and
-  `AudioOutputI2S`.
-* Not supported yet: audio input, recording, SD and serial flash playback, codec
-  control (SGTL5000 and others), and all other outputs.
+  `AudioEffectDelayExternal`, plus `AudioPlayMemory`, `AudioPlayQueue`,
+  `AudioOutputI2S` and `AudioControlSGTL5000` (output only).
+* Not supported yet: audio input, recording, SD and serial flash playback, other
+  codecs, and all other outputs.
 * Start with `examples/Pico2/DesignToolSynth`, or `examples/Pico2/PimoroniAudioPack` for
   the Pimoroni Pico Audio Pack, which uses other pins. The other folders in `examples/` are
   the original Teensy examples.
