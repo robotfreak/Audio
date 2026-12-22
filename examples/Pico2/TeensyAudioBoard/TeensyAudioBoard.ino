@@ -12,6 +12,10 @@
 //
 // Keep the wires short, MCLK runs at 11.3 MHz. Never connect 5 V.
 //
+// The headphone jack is for headphones only. Its ground is a driven output of the
+// chip, not GND. Connect speakers and amplifiers to the line out pads (L, R, GND).
+// No sound? Try the TeensyAudioBoardCheck example.
+//
 // The includes and the block between the GUItool comments are an unmodified
 // export from the Audio System Design Tool (gui/index.html).
 //
