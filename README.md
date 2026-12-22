@@ -21,6 +21,9 @@ exists, so use PaulStoffregen/Audio on a Teensy.
 * Start with `examples/Pico2/DesignToolSynth`, or `examples/Pico2/PimoroniAudioPack` for
   the Pimoroni Pico Audio Pack, which uses other pins. The other folders in `examples/` are
   the original Teensy examples.
+* `examples/Pico2/WebMidiSequencer` makes the Pico a USB MIDI synthesizer, with a sequencer page
+  for Chrome. Upload the sketch, then open `web/sequencer.html` from its folder in Chrome. No
+  board options need to change, and the Serial Monitor keeps working. Pico Audio Pack pins.
 * `examples/Pico2/StepSequencerSynth` is a self-playing synthesizer with a 16 step sequencer.
   `examples/Pico2/VoiceBenchmark` measures how many voices fit on your board. Both use the
   pins of the Pico Audio Pack.
