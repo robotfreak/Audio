@@ -35,7 +35,7 @@ AudioConnection patchCord8(filter1, 0, i2s1, 1);
 
 void setup()
 {
-  Serial.begin();
+  Serial.begin(115200);
   AudioMemory(10);
   //  sgtl5000_1.enable();
   //  sgtl5000_1.volume(0.6);

@@ -1,3 +1,26 @@
+Raspberry Pi Pico 2 (RP2350) port
+=================================
+
+This fork runs on the Raspberry Pi Pico 2 with the
+[arduino-pico](https://github.com/earlephilhower/arduino-pico) core. The Pico
+code is in `src/` and is based on
+[pico-audio](https://github.com/ghostintranslation/pico-audio). The files in the
+top folder are the original Teensy sources. Arduino ignores them because `src/`
+exists, so use PaulStoffregen/Audio on a Teensy.
+
+* Board: Pico 2 or another RP2350 board, ARM cores only. The RP2040 will not work.
+* Default I2S pins: BCLK = GP20, LRCLK/WS = GP21, data = GP22. For other pins call
+  `i2s1.begin(bclk, bclk + 1, data)` in `setup()`.
+* Exports from the Audio System Design Tool (`gui/index.html`) compile unchanged if
+  they only use supported objects. `AudioMemory()` starts the output.
+* Supported: all synth, effect, filter, mixer and analyze objects except
+  `AudioEffectDelayExternal`, plus `AudioPlayMemory`, `AudioPlayQueue` and
+  `AudioOutputI2S`.
+* Not supported yet: audio input, recording, SD and serial flash playback, codec
+  control (SGTL5000 and others), and all other outputs.
+* Start with `examples/Pico2/DesignToolSynth`. The other folders in `examples/` are
+  the original Teensy examples.
+
 Teensy Audio Library
 ====================
 

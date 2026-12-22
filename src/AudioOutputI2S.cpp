@@ -3,30 +3,60 @@
 // Define the static I2S instance
 I2S AudioOutputI2S::i2s(OUTPUT);
 
+AudioOutputI2S *AudioOutputI2S::instance = NULL;
+
 AudioOutputI2S::AudioOutputI2S()
   : AudioStream(2, inputQueueArray) {
+  instance = this;
+  autostart = autostartDefault;
+}
+
+void AudioOutputI2S::autostartDefault(void) {
+  if (instance && !instance->started) instance->begin();
 }
 
 extern void I2S_Transmitted(void);
 
-void AudioOutputI2S::begin(uint pBCLK, uint pWS, uint pDOUT) {
+bool AudioOutputI2S::begin(uint pBCLK, uint pWS, uint pDOUT) {
+  if (pWS != pBCLK + 1) {
+    Serial.println("AudioOutputI2S: WS must be the pin after BCLK");
+    return false;
+  }
+  if (started) {
+    if (pBCLK == startedBCLK && pDOUT == startedDOUT) return true;
+    if (get_core_num() != startedCore) {
+      Serial.println("AudioOutputI2S: call begin() and AudioMemory() on the same core");
+      return false;
+    }
+    i2s.end();
+    // hand the pins back, so nothing keeps driving them
+    pinMode(startedBCLK, INPUT);
+    pinMode(startedBCLK + 1, INPUT);
+    pinMode(startedDOUT, INPUT);
+    started = false;
+  }
+
   // Configure I2S clock, data, bit-depth and frequency
-  i2s.setBCLK(pBCLK);
-  i2s.setDATA(pDOUT);
-  i2s.setBitsPerSample(32);
-  i2s.setFrequency(AUDIO_SAMPLE_RATE);
   // Sized for 6 blocks of stereo words
-  i2s.setBuffers(6, AUDIO_BLOCK_SAMPLES * 2);
-  
-  // Set DMA completion callback to trigger audio updates
+  // The DMA completion callback triggers audio updates
+  if (!i2s.setBCLK(pBCLK) || !i2s.setDATA(pDOUT)
+    || !i2s.setBitsPerSample(32) || !i2s.setFrequency(AUDIO_SAMPLE_RATE)
+    || !i2s.setBuffers(6, AUDIO_BLOCK_SAMPLES * 2)) {
+    Serial.println("AudioOutputI2S: invalid I2S settings");
+    return false;
+  }
   i2s.onTransmit(I2S_Transmitted);
 
   if (!i2s.begin()) {
-    Serial.println("Failed to initialize I2S!");
-    while (1)
-      ;  // Halt on hardware init failure
+    Serial.println("AudioOutputI2S: failed to start I2S");
+    return false;
   }
+  started = true;
+  startedBCLK = pBCLK;
+  startedDOUT = pDOUT;
+  startedCore = get_core_num();
   update_setup();
+  return true;
 }
 
 void AudioOutputI2S::update() {

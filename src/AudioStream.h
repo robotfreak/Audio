@@ -209,6 +209,7 @@ protected:
 	friend void I2S_Transmitted(void); // used to trigger update_all()
 	friend void software_isr(void);
 	static int user_irq_num;
+	static void (*autostart)(void); // set by the output object, called by AudioMemory()
 	friend class AudioConnection;
 #if defined(AUDIO_DEBUG_CLASS)
 	friend class AudioDebug;

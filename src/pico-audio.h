@@ -4,7 +4,7 @@
 #include "AudioStream.h"
 #include "AudioOutputI2S.h"
 
-#include "analyze_fft256.h" // FFT lib doesn't seem to work on Pico 2 - requires M4 core?
+#include "analyze_fft256.h"
 #include "analyze_fft1024.h"
 #include "analyze_print.h"
 #include "analyze_tonedetect.h"

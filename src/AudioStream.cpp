@@ -93,6 +93,7 @@ uint16_t AudioStream::memory_used = 0;
 uint16_t AudioStream::memory_used_max = 0;
 AudioConnection *AudioStream::unused = NULL;  // linked list of unused but not destructed connections
 int AudioStream::user_irq_num = -1;
+void (*AudioStream::autostart)(void) = NULL;
 
 void software_isr(void);
 
@@ -123,6 +124,10 @@ FLASHMEM void AudioStream::initialize_memory(audio_block_t *data, unsigned int n
   // Enable trace in DEMCR before enabling DWT cycle counter (required by Cortex-M architecture)
   m33_hw->demcr    |= M33_DEMCR_TRCENA_BITS;
   m33_hw->dwt_ctrl |= M33_DWT_CTRL_CYCCNTENA_BITS;
+
+  // On Teensy the output starts by itself. Do the same here, so code exported
+  // from the Audio System Design Tool runs without calling begin().
+  if (autostart) autostart();
 }
 
 // Allocate 1 audio data block.  If successful

@@ -64,7 +64,7 @@ void AudioAnalyzeFFT1024::update(void)
 	block = receiveReadOnly();
 	if (!block) return;
 
-#if defined(ARDUINO_RASPBERRY_PI_PICO_2) || defined(ARDUINO_RASPBERRY_PI_PICO_2W)
+#if defined(__ARM_ARCH_7EM__)
 	switch (state) {
 	case 0:
 		blocklist[0] = block;

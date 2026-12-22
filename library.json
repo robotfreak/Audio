@@ -1,7 +1,7 @@
 {
   "name": "Audio",
   "frameworks": "Arduino",
-  "platforms": "Teensy",
+  "platforms": "raspberrypi",
   "keywords": "sound, audio, FFT, filter, effect",
   "description": "Teensy Audio Library",
   "url": "http://www.pjrc.com/teensy/td_libs_Audio.html",
@@ -21,11 +21,6 @@
   {
     "type": "git",
     "url": "https://github.com/PaulStoffregen/Audio"
-  },
-  "dependencies":
-  {
-    "name": "SerialFlash",
-    "frameworks": "arduino"
   },
   "examples": [
     "examples/*/*.ino",

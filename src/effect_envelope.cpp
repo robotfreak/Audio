@@ -125,13 +125,12 @@ void AudioEffectEnvelope::update(void)
 					if (nullptr != block) // because p doesn't stay null!
 					{
 						*p++ = 0;
-						// *p++ = 0;
-						// *p++ = 0;
-						// *p++ = 0;
+						*p++ = 0;
+						*p++ = 0;
+						*p++ = 0;
 					}
 					else
-						// p += 4;
-						p += 1;
+						p += 4;
 				}
 				break;
 			} else if (state == STATE_FORCED) {
@@ -159,42 +158,39 @@ void AudioEffectEnvelope::update(void)
 			int32_t inc = inc_hires >> 17;
 			// process 8 samples, using only mult and inc (16 bit resolution)
 			sample12 = *p++;
-			// sample34 = *p++;
-			// sample56 = *p++;
-			// sample78 = *p++;
-			// p -= 4;
-			p -= 1;
+			sample34 = *p++;
+			sample56 = *p++;
+			sample78 = *p++;
+			p -= 4;
 			mult += inc;
 			tmp1 = signed_multiply_32x16b(mult, sample12);
 			mult += inc;
 			tmp2 = signed_multiply_32x16t(mult, sample12);
 			sample12 = pack_16b_16b(tmp2, tmp1);
-      // EDIT: Treating 4 samples breaks, might be taking too long for the interrupt
-	// 		mult += inc;
-			// tmp1 = signed_multiply_32x16b(mult, sample34);
-			// mult += inc;
-			// tmp2 = signed_multiply_32x16t(mult, sample34);
-	// 		sample34 = pack_16b_16b(tmp2, tmp1);
-			// mult += inc;
-			// tmp1 = signed_multiply_32x16b(mult, sample56);
-			// mult += inc;
-			// tmp2 = signed_multiply_32x16t(mult, sample56);
-	// 		sample56 = pack_16b_16b(tmp2, tmp1);
-			// mult += inc;
-			// tmp1 = signed_multiply_32x16b(mult, sample78);
-			// mult += inc;
-			// tmp2 = signed_multiply_32x16t(mult, sample78);
-	// 		sample78 = pack_16b_16b(tmp2, tmp1);
+			mult += inc;
+			tmp1 = signed_multiply_32x16b(mult, sample34);
+			mult += inc;
+			tmp2 = signed_multiply_32x16t(mult, sample34);
+			sample34 = pack_16b_16b(tmp2, tmp1);
+			mult += inc;
+			tmp1 = signed_multiply_32x16b(mult, sample56);
+			mult += inc;
+			tmp2 = signed_multiply_32x16t(mult, sample56);
+			sample56 = pack_16b_16b(tmp2, tmp1);
+			mult += inc;
+			tmp1 = signed_multiply_32x16b(mult, sample78);
+			mult += inc;
+			tmp2 = signed_multiply_32x16t(mult, sample78);
+			sample78 = pack_16b_16b(tmp2, tmp1);
 			*p++ = sample12;
-			// *p++ = sample34;
-			// *p++ = sample56;
-			// *p++ = sample78;
+			*p++ = sample34;
+			*p++ = sample56;
+			*p++ = sample78;
 			// adjust the long-term gain using 30 bit resolution (fix #102)
 			// https://github.com/PaulStoffregen/Audio/issues/102
 		}
 		else
-			// p += 4;
-			p += 1;
+			p += 4;
 		mult_hires += inc_hires;
 		count--;
 	}
@@ -218,3 +214,4 @@ bool AudioEffectEnvelope::isSustain()
 	if (current_state == STATE_SUSTAIN) return true;
 	return false;
 }
+
