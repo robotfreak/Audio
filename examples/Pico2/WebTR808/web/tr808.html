@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TR-808 auf dem Pico</title>
+<!-- Sequencer page for the sketch WebTR808. Open this file in Chrome.
+     Based on the page "SID808 Web-Sequenzer" for the C64. -->
+<style>
+:root{color-scheme:dark;--bg:#1b1a18;--panel:#26241f;--line:#454138;--ink:#f3ead6;--mute:#b3a993;--acc:#ff7a1a;--cell:#35322b;
+  --g0:#e2402f;--g1:#f58a1f;--g2:#f4d03a;--g3:#f3ead6;--ok:#8fd47a;--bad:#ff6a52}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Helvetica Neue",Helvetica,Arial,sans-serif;overflow-x:clip}
+button,select,input{font:inherit;color:inherit}
+button{background:var(--panel);border:2px solid var(--line);border-radius:5px;min-height:44px;padding:0 14px;cursor:pointer}
+button:hover{border-color:var(--mute)}
+button.on{background:var(--acc);border-color:var(--acc);color:#1b120a}
+button:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+[hidden]{display:none!important}
+header{border-bottom:6px solid;border-image:linear-gradient(90deg,var(--g0) 25%,var(--g1) 25% 50%,var(--g2) 50% 75%,var(--g3) 75%) 1}
+.wrap{max-width:1240px;margin:0 auto;padding:14px 16px;display:flex;flex-wrap:wrap;gap:12px 18px;align-items:center}
+h1{font-size:clamp(26px,4vw,40px);line-height:1.05;margin:0;letter-spacing:-.02em}
+h2{font-size:20px;margin:0 0 10px}
+.conn{display:flex;gap:10px;align-items:center;margin-left:auto;font-size:14px}
+#dot{width:14px;height:14px;border-radius:50%;background:var(--mute);flex:none}
+#dot.good{background:var(--ok)}#dot.bad{background:var(--bad)}
+#play{min-width:120px;font-weight:700}
+.knob{display:flex;align-items:center;gap:8px;font-size:15px;color:var(--mute)}
+input[type=range]{accent-color:var(--acc);height:28px;width:140px}
+output{color:var(--acc);font-weight:700;font-size:18px;min-width:3.2em;font-variant-numeric:tabular-nums}
+.group{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.group span{font-size:14px;color:var(--mute);margin-right:4px}
+.slot{min-width:44px;padding:0;font-weight:700;position:relative;color:var(--mute)}
+.slot.used{color:var(--acc)}.slot.edit{border-color:var(--acc)}.slot.playing{background:#55300f}
+.slot.queued::after{content:"";position:absolute;top:4px;right:4px;width:8px;height:8px;border-radius:50%;background:var(--ok)}
+.scroll{max-width:1240px;margin:0 auto;padding:4px 16px;overflow-x:auto}
+.grid{display:grid;grid-template-columns:150px 40px repeat(16,minmax(30px,1fr));gap:4px;min-width:760px;align-items:center}
+.head{font-size:12px;font-weight:700;text-align:center;border-radius:3px;color:#1b120a;background:var(--g)}
+.head.now{outline:3px solid #fff}
+.name{min-height:34px;padding:0 10px;text-align:left;font-size:15px;touch-action:manipulation}
+.name.sel{border-color:var(--acc)}.name.hit{background:var(--acc);color:#1b120a}
+.mute{min-height:34px;padding:0;font-size:13px}
+.mute.on{background:#5a2a20;border-color:var(--bad);color:#ffd2c8}
+.c{height:34px;min-height:0;border:0;padding:0;background:var(--cell)}
+.c.beat{background:#46423a}
+.c.l1{background:color-mix(in srgb,var(--g) 42%,var(--cell))}
+.c.l2{background:var(--g)}
+.c.l3{background:radial-gradient(circle,#1b120a 0 6px,var(--g) 7px)}
+.c.now{outline:3px solid #fff;outline-offset:-3px}
+.c.muted{opacity:.35}
+.legend{max-width:1240px;margin:0 auto;padding:4px 16px 14px;font-size:13px;color:var(--mute)}
+.foot{max-width:1240px;margin:0 auto;padding:0 16px 40px;display:grid;gap:16px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.panel{background:var(--panel);border:2px solid var(--line);border-radius:8px;padding:14px 16px}
+.row2{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.hint{font-size:13px;color:var(--mute);margin:10px 0 0}
+.sl{display:grid;grid-template-columns:6.5em minmax(0,1fr) 3.2em;gap:10px;align-items:center;margin-top:6px;font-size:15px}
+.sl input{width:100%}.sl output{text-align:right;min-width:0}
+@media(max-width:800px){.foot{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.grid{grid-template-columns:104px 36px repeat(16,34px);min-width:0}.name{padding:0 6px;font-size:13px}.conn{margin-left:0}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <h1>TR-808 auf dem Pico</h1>
+  <div class="conn"><span id="dot"></span><span id="status" role="status">Nicht verbunden</span><button id="connect">Verbinden</button></div>
+</div></header>
+
+<section class="wrap" aria-label="Transport">
+  <button id="play">▶ Start</button>
+  <div class="knob"><label for="bpm">Tempo</label><input id="bpm" type="range" min="60" max="240"><output id="bpmv"></output></div>
+  <div class="knob"><label for="sw">Swing</label><input id="sw" type="range" min="0" max="50"><output id="swv"></output></div>
+  <div class="group" id="brush"><span>Stift:</span></div>
+  <div class="group" id="slots"><span>Pattern:</span></div>
+</section>
+
+<div class="scroll"><div class="grid" id="grid"></div></div>
+<p class="legend">Klick setzt einen Schritt mit dem gewählten Stift, ein zweiter Klick löscht ihn. Ein Klick auf den Namen spielt den Klang und zeigt seine Regler. M schaltet stumm. Leertaste = Start/Stopp.</p>
+
+<section class="foot">
+  <div class="panel">
+    <h2>Regler: <span id="kname"></span></h2>
+    <div id="knobs"></div>
+    <div class="row2"><button id="kreset">Diesen Klang zurücksetzen</button></div>
+    <div class="sl" style="margin-top:16px"><label for="vol">Gesamt</label><input id="vol" type="range" min="0" max="127"><output id="volv"></output></div>
+  </div>
+  <div class="panel">
+    <h2>Beats und Patterns</h2>
+    <div class="row2" id="presets"></div>
+    <div class="row2"><button id="copy">Pattern kopieren</button><button id="paste">Einfügen</button><button id="clear">Leeren</button></div>
+    <div class="row2"><button id="exp">Alles als Datei</button><button id="impb">Datei laden</button><input type="file" id="imp" accept=".json,application/json" hidden></div>
+    <p class="hint" id="msg" role="status">Patterns und Regler werden in diesem Browser automatisch gespeichert. Dateien aus dem SID808 Web-Sequenzer lassen sich auch laden.</p>
+  </div>
+</section>
+
+<script>
+'use strict';
+// ------------------------------------------------------------------ Sounds
+//
+// The order is the same as in DrumMachine808.h, the controllers depend on it.
+// The knobs of a sound besides the level: [name, first controller]
+
+const TUNE = ['Tune', 32], DECAY = ['Decay', 48], SNAPPY = ['Snappy', 48], TONE = ['Tone', 80], LEVEL = ['Level', 16];
+const SOUNDS = [
+  ['Bass Drum', 36, [TUNE, DECAY, TONE]], ['Snare', 38, [TUNE, SNAPPY, TONE]],
+  ['Low Tom', 41, [TUNE, DECAY]], ['Mid Tom', 45, [TUNE, DECAY]], ['High Tom', 48, [TUNE, DECAY]],
+  ['Low Conga', 64, [TUNE, DECAY]], ['Mid Conga', 63, [TUNE, DECAY]], ['High Conga', 62, [TUNE, DECAY]],
+  ['Rim Shot', 37, [TUNE]], ['Claves', 75, [TUNE]], ['Hand Clap', 39, [DECAY]], ['Maracas', 70, [DECAY]],
+  ['Cowbell', 56, [TUNE, DECAY]], ['Cymbal', 49, [DECAY, TONE]], ['Open Hat', 46, [DECAY]], ['Closed Hat', 42, [DECAY]],
+];
+// The rows of a SID808 file, as positions in SOUNDS
+const SID808_ROWS = [0, 1, 10, 15, 14, 12, 2, 3, 4, 8, 9, 13, 11];
+const VELOCITY = [0, 55, 100, 127], LEVEL_NAME = ['', 'leise', 'normal', 'Akzent'];
+const N = 16, SLOTS = 'ABCDEFGH', CHANNEL = 9, PROTOCOL_VERSION = 80;
+
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const empty = () => SOUNDS.map(() => Array(N).fill(0));
+const defaultKnobs = i => [102, ...SOUNDS[i][2].map(() => 64)]; // level first
+const copyGrid = g => g.map(r => [...r]);
+
+// . = off, s = soft, n = normal, a = accent
+function pattern(rows) {
+  const g = empty();
+  for (const [name, row] of Object.entries(rows)) {
+    g[SOUNDS.findIndex(s => s[0] === name)] = [...row].map(c => '.sna'.indexOf(c));
+  }
+  return g;
+}
+
+const PRESETS = {
+  'Grundbeat': {bpm: 118, sw: 0, pats: [{'Bass Drum': 'a.......n.n.....', 'Snare': '....a.......a...', 'Closed Hat': 'n.n.n.n.n.n.n.s.', 'Open Hat': '..............n.'}]},
+  'Electro': {bpm: 126, sw: 0, pats: [{'Bass Drum': 'a.....n...a.....', 'Hand Clap': '....a.......a...', 'Closed Hat': 's.n.s.n.s.n.s.n.', 'Cowbell': '..........n...s.', 'Low Tom': '.............n..'}]},
+  'Breakbeat': {bpm: 96, sw: 16, pats: [{'Bass Drum': 'a.........n.....', 'Snare': '....a..s.s..a..s', 'Closed Hat': 'n.n.n.n.n.n.n.n.', 'Open Hat': '......n.........', 'Rim Shot': '.s.....s........'}]},
+  'Bossa': {bpm: 110, sw: 0, pats: [{'Bass Drum': 'n..n....n..n....', 'Rim Shot': 'n..n..n...n..n..', 'Closed Hat': 's.s.s.s.s.s.s.s.', 'Low Conga': '......n.......nn', 'High Conga': '..n.......n.....', 'Maracas': 'snsnsnsnsnsnsnsn'}]},
+  'Amen Break (A–D)': {bpm: 137, sw: 0, pats: [
+    {'Bass Drum': 'a.n.......nn....', 'Snare': '....a..s.s..a..s', 'Closed Hat': 'n.n.n.n.n.n.n.n.'},
+    {'Bass Drum': 'a.n.......nn....', 'Snare': '....a..s.s..a..s', 'Closed Hat': 'n.n.n.n.n.n.n.n.'},
+    {'Bass Drum': 'a.n.......n.....', 'Snare': '....a..s.s....a.', 'Closed Hat': 'n.n.n.n.n.n.n.n.'},
+    {'Bass Drum': '..nn......n.....', 'Snare': '.s..a..s.s....a.', 'Closed Hat': 'n.n.n.n.n...n.n.', 'Cymbal': '..........a.....'}]},
+};
+
+// ------------------------------------------------------------------ Song, kept in the browser
+
+const KEY = 'tr808pico.v1';
+const isInt = (v, max) => Number.isInteger(v) && v >= 0 && v <= max;
+
+// Checks a saved song or a file. Returns null when it is not one.
+function readSong(j) {
+  if (!j || !Array.isArray(j.pats) || j.pats.length !== SLOTS.length) return null;
+  const fromSid = j.format === 'sid808web';
+  const rows = fromSid ? SID808_ROWS.length : SOUNDS.length;
+  const gridOk = p => Array.isArray(p) && p.length === rows
+    && p.every(r => Array.isArray(r) && r.length === N && r.every(v => isInt(v, 3)));
+  if (!j.pats.every(gridOk)) return null;
+  const muteOk = Array.isArray(j.mute) && j.mute.length === rows;
+  const s = {
+    bpm: clamp(Math.round(+j.bpm) || 118, 60, 240), sw: clamp(Math.round(+j.sw) || 0, 0, 50),
+    chain: !!j.chain, volume: isInt(j.volume, 127) ? j.volume : 102,
+    mute: SOUNDS.map(() => false), pats: j.pats.map(() => empty()),
+    knobs: SOUNDS.map((_, i) => {
+      const k = Array.isArray(j.knobs) && j.knobs[i], d = defaultKnobs(i);
+      return Array.isArray(k) && k.length === d.length && k.every(v => isInt(v, 127)) ? [...k] : d;
+    }),
+  };
+  for (let r = 0; r < rows; r++) {
+    const to = fromSid ? SID808_ROWS[r] : r;
+    j.pats.forEach((p, i) => { s.pats[i][to] = [...p[r]]; });
+    if (muteOk) s.mute[to] = !!j.mute[r];
+  }
+  return s;
+}
+
+let song = null;
+try { song = readSong(JSON.parse(localStorage.getItem(KEY))); } catch (e) { /* starts with the default */ }
+if (!song) {
+  song = readSong({pats: [...SLOTS].map(() => empty())});
+  song.pats[0] = pattern(PRESETS['Grundbeat'].pats[0]);
+}
+
+let saveTimer = 0;
+function save() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    try { localStorage.setItem(KEY, JSON.stringify(song)); } catch (e) { say('Speichern im Browser geht nicht. Sichere mit „Alles als Datei“.'); }
+  }, 300);
+}
+
+let edit = 0, playing = false, playPattern = 0, queued = null, brush = 2, clip = null, selected = 0;
+const say = t => { $('msg').textContent = t; };
+
+// ------------------------------------------------------------------ MIDI
+
+let midi = null, output = null, report = {}, lastReport = 0, connectedAt = 0;
+const isPico = port => /pico/i.test(port.name || '') || /pico|raspberry/i.test(port.manufacturer || '');
+
+function send(bytes, time) {
+  if (!output || output.state !== 'connected') return;
+  try { output.send(bytes, time); } catch (e) { console.warn('MIDI send failed', e); }
+}
+const hit = (i, velocity, time) => send([0x90 | CHANNEL, SOUNDS[i][1], velocity], time);
+function sendKnob(i, k) {
+  const first = k ? SOUNDS[i][2][k - 1][1] : LEVEL[1];
+  send([0xB0 | CHANNEL, first + i, song.knobs[i][k]]);
+}
+function sendAllKnobs() {
+  send([0xB0 | CHANNEL, 7, song.volume]);
+  song.knobs.forEach((ks, i) => ks.forEach((_, k) => sendKnob(i, k)));
+}
+
+function findPico() {
+  const found = [...midi.outputs.values()].find(p => p.state === 'connected' && isPico(p)) || null;
+  for (const input of midi.inputs.values()) input.onmidimessage = isPico(input) ? onReport : null;
+  if (found !== output) {
+    output = found;
+    report = {};
+    lastReport = 0;
+    connectedAt = performance.now();
+    if (output) output.open().then(sendAllKnobs, showState);
+  }
+  showState();
+}
+
+function onReport(event) {
+  const [status, controller, value] = event.data;
+  if (status !== 0xBF) return; // the Pico reports on channel 16
+  // the Pico came back after a break, it may have restarted
+  if (lastReport && performance.now() - lastReport > 3000) sendAllKnobs();
+  report[controller] = value;
+  lastReport = performance.now();
+  showState();
+}
+
+function showState() {
+  let text = 'Nicht verbunden', kind = '';
+  if (midi && !output) { text = 'Kein Pico gefunden. Ist er per USB angeschlossen?'; kind = 'bad'; }
+  if (output) {
+    const now = performance.now();
+    if (lastReport && now - lastReport < 3000) {
+      if (22 in report && report[22] !== PROTOCOL_VERSION) { text = 'Auf dem Pico läuft ein anderes Programm als WebTR808'; kind = 'bad'; }
+      else {
+        text = `Pico verbunden, CPU ${report[20] ?? '?'} %` + (report[21] ? `, Aussetzer: ${report[21]}` : '');
+        kind = report[21] ? 'bad' : 'good';
+      }
+    } else if (now - Math.max(connectedAt, lastReport) > 3000) {
+      text = 'Pico gefunden, aber er antwortet nicht. Läuft WebTR808 darauf?'; kind = 'bad';
+    } else text = 'Verbinde …';
+  }
+  if ($('status').textContent !== text) $('status').textContent = text;
+  $('dot').className = kind;
+  $('connect').hidden = !!midi;
+}
+
+async function connect() {
+  if (!navigator.requestMIDIAccess) {
+    $('status').textContent = 'Dieser Browser kann kein Web MIDI. Bitte Chrome verwenden.';
+    $('dot').className = 'bad';
+    return;
+  }
+  try {
+    if (!midi) {
+      midi = await navigator.requestMIDIAccess();
+      midi.onstatechange = findPico;
+      setInterval(showState, 1000);
+    }
+    findPico();
+  } catch (e) {
+    $('status').textContent = 'Chrome darf MIDI nicht benutzen. Erlaube es über das Symbol links in der Adresszeile.';
+    $('dot').className = 'bad';
+  }
+}
+$('connect').onclick = connect;
+
+// ------------------------------------------------------------------ Grid
+
+const cells = [], heads = [], names = [], mutes = [];
+function make(tag, props, parent) {
+  const e = Object.assign(document.createElement(tag), props);
+  parent.append(e);
+  return e;
+}
+function buildGrid() {
+  const grid = $('grid');
+  const color = (e, s) => e.style.setProperty('--g', `var(--g${s >> 2})`);
+  make('div', {}, grid); make('div', {}, grid);
+  for (let s = 0; s < N; s++) { heads[s] = make('div', {className: 'head', textContent: s + 1}, grid); color(heads[s], s); }
+  SOUNDS.forEach(([name], i) => {
+    names[i] = make('button', {className: 'name', textContent: name}, grid);
+    names[i].onpointerdown = () => playPad(i);
+    names[i].onclick = e => { if (e.detail === 0) playPad(i); }; // keyboard
+    mutes[i] = make('button', {className: 'mute', textContent: 'M'}, grid);
+    mutes[i].setAttribute('aria-label', name + ' stumm');
+    mutes[i].onclick = () => { song.mute[i] = !song.mute[i]; draw(); save(); };
+    cells[i] = [];
+    for (let s = 0; s < N; s++) {
+      const c = cells[i][s] = make('button', {}, grid);
+      color(c, s);
+      c.onclick = () => {
+        const row = song.pats[edit][i];
+        row[s] = row[s] === brush ? 0 : brush;
+        draw();
+        save();
+      };
+    }
+  });
+}
+
+function playPad(i) {
+  hit(i, 110);
+  names[i].classList.add('hit');
+  setTimeout(() => names[i].classList.remove('hit'), 120);
+  selected = i;
+  buildKnobs();
+  draw();
+}
+
+function draw() {
+  const g = song.pats[edit];
+  cells.forEach((row, i) => {
+    row.forEach((c, s) => {
+      const v = g[i][s];
+      c.className = 'c' + (s % 4 ? '' : ' beat') + (v ? ' l' + v : '') + (song.mute[i] ? ' muted' : '') + (s === shownStep ? ' now' : '');
+      c.setAttribute('aria-label', `${SOUNDS[i][0]} Schritt ${s + 1}: ${LEVEL_NAME[v] || 'aus'}`);
+    });
+    mutes[i].classList.toggle('on', song.mute[i]);
+    mutes[i].setAttribute('aria-pressed', song.mute[i]);
+    names[i].classList.toggle('sel', i === selected);
+  });
+  drawSlots();
+}
+
+[1, 2, 3].forEach(l => {
+  const b = make('button', {textContent: LEVEL_NAME[l]}, $('brush'));
+  b.onclick = () => { brush = l; drawBrush(); };
+});
+function drawBrush() {
+  $('brush').querySelectorAll('button').forEach((b, i) => {
+    b.classList.toggle('on', i + 1 === brush);
+    b.setAttribute('aria-pressed', i + 1 === brush);
+  });
+}
+
+const slots = [...SLOTS].map((letter, i) => {
+  const b = make('button', {textContent: letter}, $('slots'));
+  b.setAttribute('aria-label', 'Pattern ' + letter);
+  b.onclick = () => {
+    edit = i;
+    if (playing && i !== playPattern) queued = i;
+    else { playPattern = i; queued = null; }
+    markStep(-1);
+    draw();
+  };
+  return b;
+});
+const chain = make('button', {textContent: 'Kette', title: 'Alle belegten Patterns nacheinander spielen'}, $('slots'));
+chain.onclick = () => { song.chain = !song.chain; drawSlots(); save(); };
+
+const used = i => song.pats[i].some(r => r.some(v => v));
+function nextUsed(p) {
+  for (let i = 1; i <= SLOTS.length; i++) if (used((p + i) % SLOTS.length)) return (p + i) % SLOTS.length;
+  return p;
+}
+function drawSlots() {
+  slots.forEach((b, i) => {
+    b.className = 'slot' + (i === edit ? ' edit' : '') + (playing && i === playPattern ? ' playing' : '')
+      + (queued === i ? ' queued' : '') + (used(i) ? ' used' : '');
+  });
+  chain.classList.toggle('on', song.chain);
+  chain.setAttribute('aria-pressed', song.chain);
+}
+
+// ------------------------------------------------------------------ Knobs
+
+function buildKnobs() {
+  $('kname').textContent = SOUNDS[selected][0];
+  $('knobs').replaceChildren();
+  const i = selected;
+  [LEVEL, ...SOUNDS[i][2]].forEach(([name], k) => {
+    const row = make('div', {className: 'sl'}, $('knobs'));
+    make('label', {textContent: name, htmlFor: 'knob' + k}, row);
+    const input = make('input', {type: 'range', min: 0, max: 127, id: 'knob' + k}, row);
+    input.value = song.knobs[i][k];
+    const out = make('output', {}, row);
+    const show = () => { out.textContent = Math.round(input.value / 12.7); }; // 0 to 10 like on the machine
+    input.oninput = () => { song.knobs[i][k] = +input.value; show(); sendKnob(i, k); save(); };
+    input.onchange = () => { if (!playing) hit(i, 110); }; // hear the change
+    show();
+  });
+}
+$('kreset').onclick = () => {
+  song.knobs[selected] = defaultKnobs(selected);
+  song.knobs[selected].forEach((_, k) => sendKnob(selected, k));
+  buildKnobs();
+  save();
+};
+
+function showSettings() {
+  $('bpm').value = $('bpmv').textContent = song.bpm;
+  $('sw').value = song.sw;
+  $('swv').textContent = (50 + song.sw / 2).toFixed(0) + ' %';
+  $('vol').value = song.volume;
+  $('volv').textContent = Math.round(song.volume / 12.7);
+}
+$('bpm').oninput = e => { song.bpm = +e.target.value; showSettings(); save(); };
+$('sw').oninput = e => { song.sw = +e.target.value; showSettings(); save(); };
+$('vol').oninput = e => { song.volume = +e.target.value; showSettings(); send([0xB0 | CHANNEL, 7, song.volume]); save(); };
+
+// ------------------------------------------------------------------ Player
+//
+// Steps go to Chrome a little ahead, with the exact time. So the tempo stays
+// steady even when the page is busy. The timer runs in a worker, because Chrome
+// slows down the timers of a page in the background.
+
+const LOOKAHEAD = 120; // milliseconds
+let step = 0, nextTime = 0, firstBar = true, shown = [];
+const timer = new Worker(URL.createObjectURL(new Blob([
+  'let id; onmessage = e => { clearInterval(id); if (e.data) id = setInterval(() => postMessage(0), 25); };'])));
+timer.onmessage = () => playing && schedule();
+const stepLength = () => 15000 / song.bpm;
+
+function schedule() {
+  const now = performance.now();
+  // after a long pause, for example when the computer slept, go on from here
+  if (nextTime < now - 500) nextTime = now + 20;
+  while (nextTime < now + LOOKAHEAD) {
+    if (step === 0 && !firstBar) {
+      if (queued !== null) { playPattern = queued; queued = null; }
+      else if (song.chain) playPattern = nextUsed(playPattern);
+      drawSlots();
+    }
+    firstBar = false;
+    const time = nextTime + (step % 2 ? song.sw / 100 * stepLength() : 0);
+    song.pats[playPattern].forEach((row, i) => {
+      if (row[step] && !song.mute[i]) hit(i, VELOCITY[row[step]], time);
+    });
+    shown.push({time, step, pattern: playPattern});
+    nextTime += stepLength();
+    step = (step + 1) % N;
+  }
+}
+
+function start() {
+  playing = true;
+  firstBar = true;
+  step = 0;
+  nextTime = performance.now() + 50;
+  sendAllKnobs(); // in case the Pico restarted
+  schedule();
+  timer.postMessage(1);
+  showPlay();
+  requestAnimationFrame(frame);
+}
+function stop() {
+  timer.postMessage(0);
+  playing = false;
+  queued = null;
+  shown = [];
+  playPattern = edit;
+  markStep(-1);
+  showPlay();
+}
+function showPlay() {
+  $('play').textContent = playing ? '■ Stopp' : '▶ Start';
+  $('play').classList.toggle('on', playing);
+  drawSlots();
+}
+const toggle = () => playing ? stop() : start();
+$('play').onclick = toggle;
+document.addEventListener('keydown', e => {
+  if (e.code !== 'Space' || e.repeat || e.target.matches('input:not([type=range])')) return;
+  e.preventDefault();
+  toggle();
+});
+document.addEventListener('keyup', e => { if (e.code === 'Space') e.preventDefault(); }); // or it also clicks the button
+
+let shownStep = -1;
+function markStep(s) {
+  if (s === shownStep) return;
+  for (const [n, on] of [[shownStep, false], [s, true]]) {
+    if (n < 0) continue;
+    heads[n].classList.toggle('now', on);
+    cells.forEach(row => row[n].classList.toggle('now', on));
+  }
+  shownStep = s;
+}
+function frame() {
+  if (!playing) return;
+  const now = performance.now();
+  while (shown.length && shown[0].time <= now) {
+    const s = shown.shift();
+    if (song.chain && s.step === 0 && s.pattern !== edit && queued === null) { edit = s.pattern; draw(); }
+    markStep(s.pattern === edit ? s.step : -1);
+  }
+  requestAnimationFrame(frame);
+}
+
+// ------------------------------------------------------------------ Presets, copy, files
+
+for (const [name, p] of Object.entries(PRESETS)) {
+  make('button', {textContent: name}, $('presets')).onclick = () => {
+    const many = p.pats.length > 1;
+    if (many) { edit = 0; song.chain = true; }
+    p.pats.forEach((rows, i) => { song.pats[many ? i : edit] = pattern(rows); });
+    if (!playing) playPattern = edit;
+    song.bpm = p.bpm;
+    song.sw = p.sw;
+    showSettings();
+    draw();
+    save();
+    say(many ? `„${name}“ geladen, Kette ist an.` : `„${name}“ in Pattern ${SLOTS[edit]} geladen.`);
+  };
+}
+$('copy').onclick = () => { clip = copyGrid(song.pats[edit]); say(`Pattern ${SLOTS[edit]} kopiert.`); };
+$('paste').onclick = () => {
+  if (!clip) { say('Erst ein Pattern kopieren.'); return; }
+  song.pats[edit] = copyGrid(clip); draw(); save(); say(`In Pattern ${SLOTS[edit]} eingefügt.`);
+};
+$('clear').onclick = () => { song.pats[edit] = empty(); draw(); save(); say(`Pattern ${SLOTS[edit]} geleert.`); };
+$('exp').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({format: 'tr808pico', version: 1, ...song})], {type: 'application/json'}));
+  a.download = 'tr808-patterns.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  say('Datei gespeichert.');
+};
+$('impb').onclick = () => $('imp').click();
+$('imp').onchange = async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  let loaded = null;
+  try { loaded = readSong(JSON.parse(await file.text())); } catch (err) { /* told below */ }
+  e.target.value = '';
+  if (!loaded) { say('Das ist keine Pattern-Datei vom TR-808 oder SID808.'); return; }
+  song = loaded;
+  sendAllKnobs();
+  buildKnobs(); showSettings(); draw(); save();
+  say('Patterns geladen.');
+};
+
+buildGrid();
+buildKnobs();
+drawBrush();
+showSettings();
+draw();
+connect();
+</script>
+</body>
+</html>
