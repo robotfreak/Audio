@@ -40,6 +40,11 @@ Web MIDI sequencer: `examples/Pico2/WebMidiSequencer` makes the Pico a USB MIDI 
 for Chrome. Upload the sketch, then open `web/sequencer.html` from its folder in Chrome. No
 board options need to change, and the Serial Monitor keeps working. Pico Audio Pack pins.
 
+TR-808: `examples/Pico2/WebTR808` makes the Pico a TR-808 drum machine. It calculates all 16
+sounds, with the knobs of the original and some more. The step sequencer is the page
+`web/tr808.html`, open it in Chrome. It also loads pattern files of the SID808 web sequencer.
+Same pins and setup as the Web MIDI sequencer.
+
 Teensy Audio Library
 ====================
 
